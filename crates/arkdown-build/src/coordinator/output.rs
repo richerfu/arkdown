@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 /// Typed output of a complete build run.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct BuildOutput {
     /// Primary packages consumed by parent APP assembly and device-test stages.
     pub artifact_paths: Vec<PathBuf>,

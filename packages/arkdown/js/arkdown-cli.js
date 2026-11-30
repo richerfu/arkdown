@@ -94,7 +94,10 @@ const ARKTS_LINTER_RULES = Object.freeze([
   ['arkts-no-standalone-this', 'Using "this" inside stand-alone functions is not supported'],
   ['arkts-no-props-by-index', 'Indexed access is not supported for fields'],
   ['arkts-no-jsx', 'JSX expressions are not supported'],
-  ['arkts-no-enum-mixed-types', 'Enumeration members can be initialized only with compile time expressions of the same type'],
+  [
+    'arkts-no-enum-mixed-types',
+    'Enumeration members can be initialized only with compile time expressions of the same type',
+  ],
   ['arkts-implements-only-iface', 'Classes cannot be specified in "implements" clause'],
   ['arkts-no-method-reassignment', 'Reassigning object methods is not supported'],
   ['arkts-no-multiple-static-blocks', 'Only one static block is supported'],
@@ -133,7 +136,10 @@ const ARKTS_LINTER_RULES = Object.freeze([
   ['arkts-sendable-generic-types', 'Type arguments of generic "Sendable" type must be a "Sendable" data type'],
   ['arkts-sendable-imported-variables', 'Only imported variables can be captured by "Sendable" class'],
   ['arkts-sendable-class-decorator', 'Only "@Sendable" decorator can be used on "Sendable" class'],
-  ['arkts-sendable-obj-init', 'Objects of "Sendable" type can not be initialized using object literal or array literal'],
+  [
+    'arkts-sendable-obj-init',
+    'Objects of "Sendable" type can not be initialized using object literal or array literal',
+  ],
   ['arkts-sendable-computed-prop-name', 'Computed property names are not allowed in "Sendable" classes and interfaces'],
   ['arkts-sendable-as-expr', 'Casting "Non-sendable" data to "Sendable" type is not allowed'],
   ['arkts-no-side-effects-imports', 'Importing a module for side-effects only is not supported in shared module'],

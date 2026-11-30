@@ -69,8 +69,13 @@ fn skip_linter_extracts_rule_names_and_filters_diagnostics() {
 
     let policy = SkipLinter::parse_rules(["arkts-no-var"]).unwrap();
     assert!(policy.skips_diagnostic("Use \"let\" instead of \"var\" (arkts-no-var)"));
-    assert!(!policy.skips_diagnostic("Use explicit types instead of \"any\" (arkts-no-any-unknown)"));
-    assert!(SkipLinter::All.skips_diagnostic("Use explicit types instead of \"any\" (arkts-no-any-unknown)"));
+    assert!(
+        !policy.skips_diagnostic("Use explicit types instead of \"any\" (arkts-no-any-unknown)")
+    );
+    assert!(
+        SkipLinter::All
+            .skips_diagnostic("Use explicit types instead of \"any\" (arkts-no-any-unknown)")
+    );
     assert!(!SkipLinter::None.skips_diagnostic("Use \"let\" instead of \"var\" (arkts-no-var)"));
 }
 

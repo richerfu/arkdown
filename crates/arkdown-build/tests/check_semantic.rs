@@ -536,8 +536,14 @@ async fn build_skip_linter_disables_all_or_selected_rules_while_keeping_ts_check
     .await
     .expect_err("unskipped linter rule must still fail the build");
     let partial_msg = format!("{partial_err:#}");
-    assert!(!partial_msg.contains("arkts-no-untyped-obj-literals"), "{partial_msg}");
-    assert!(partial_msg.contains("arkts-no-props-by-index"), "{partial_msg}");
+    assert!(
+        !partial_msg.contains("arkts-no-untyped-obj-literals"),
+        "{partial_msg}"
+    );
+    assert!(
+        partial_msg.contains("arkts-no-props-by-index"),
+        "{partial_msg}"
+    );
 
     // Skipping all linter rules allows the build to succeed.
     arkdown_build::BuildService::new(BuildRequest {
