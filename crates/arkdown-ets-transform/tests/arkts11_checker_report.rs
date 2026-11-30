@@ -440,3 +440,175 @@ fn arkts11_object_link_rejects_observed_v2_from_typescript_identity() {
         EtsTransformError::CodedDiagnostic { code, .. } if code == "10905307"
     )));
 }
+
+#[test]
+fn arkts11_specific_child_allows_custom_components_builders_repeat_and_content_slot() {
+    let loader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("ets-loader");
+    let metadata = ComponentMetadata::from_ets_loader_path(&loader).expect("fixture metadata");
+    let checker = ArktsSourceChecker::new(Arc::new(metadata));
+
+    let valid_source = r#"
+@Component
+struct CustomGridItem {
+  build() {
+    GridItem() {
+      Text('custom')
+    }
+  }
+}
+
+@Builder
+function globalGridItem() {
+  GridItem() {
+    Text('builder')
+  }
+}
+
+@ComponentV2
+struct ValidGridHost {
+  @Local items: string[] = [];
+  content: object = {};
+
+  @Builder
+  localGridItem() {
+    GridItem() {
+      Text('local')
+    }
+  }
+
+  build() {
+    Grid() {
+      CustomGridItem()
+      globalGridItem()
+      this.localGridItem()
+      ContentSlot(this.content)
+      Repeat<string>(this.items)
+        .each((item: RepeatItem<string>) => {
+          GridItem() {
+            Text(item.item)
+          }
+        })
+        .template('card', (item: RepeatItem<string>) => {
+          CustomGridItem()
+        })
+    }
+  }
+}
+"#;
+    let valid_report = checker.check("ValidGridHost.ets", valid_source);
+    assert!(
+        valid_report.diagnostics().is_empty(),
+        "valid custom/builder/Repeat/ContentSlot children inside Grid must not emit diagnostics: {:#?}",
+        valid_report.diagnostics()
+    );
+
+    let invalid_repeat_child = r#"
+@ComponentV2
+struct InvalidRepeatChild {
+  @Local items: string[] = [];
+
+  build() {
+    Grid() {
+      Repeat<string>(this.items).each((item: RepeatItem<string>) => {
+        Text(item.item)
+      })
+    }
+  }
+}
+"#;
+    let invalid_report = checker.check("InvalidRepeatChild.ets", invalid_repeat_child);
+    assert!(invalid_report.diagnostics().iter().any(|diagnostic| matches!(
+        diagnostic,
+        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905219"
+    )));
+}
+
+#[test]
+fn arkts11_specific_parent_propagates_through_repeat_callbacks() {
+    let loader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("ets-loader");
+    let metadata = ComponentMetadata::from_ets_loader_path(&loader).expect("fixture metadata");
+    let checker = ArktsSourceChecker::new(Arc::new(metadata));
+
+    let invalid_parent = r#"
+@ComponentV2
+struct InvalidRepeatParent {
+  @Local items: string[] = [];
+
+  build() {
+    Row() {
+      Repeat<string>(this.items).each((item: RepeatItem<string>) => {
+        GridItem() {
+          Text(item.item)
+        }
+      })
+    }
+  }
+}
+"#;
+    let report = checker.check("InvalidRepeatParent.ets", invalid_parent);
+    assert!(report.diagnostics().iter().any(|diagnostic| matches!(
+        diagnostic,
+        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905201"
+    )));
+}
+
+#[test]
+fn arkts11_single_child_ignores_empty_statements_and_counts_builder_calls() {
+    let loader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("ets-loader");
+    let metadata = ComponentMetadata::from_ets_loader_path(&loader).expect("fixture metadata");
+    let checker = ArktsSourceChecker::new(Arc::new(metadata));
+
+    let valid_single = r#"
+@Component
+struct SingleWithEmptyStatements {
+  build() {
+    Grid() {
+      GridItem() {
+        ;
+        ;
+        ;
+        Text('only child')
+      }
+    }
+  }
+}
+"#;
+    let valid_report = checker.check("SingleWithEmptyStatements.ets", valid_single);
+    assert!(
+        valid_report.diagnostics().is_empty(),
+        "empty statements inside single-child component must not trigger 10905220/10905209: {:#?}",
+        valid_report.diagnostics()
+    );
+
+    let invalid_single = r#"
+@Component
+struct SingleWithTwoBuilders {
+  @Builder
+  part() {
+    Text('part')
+  }
+
+  build() {
+    Button() {
+      this.part()
+      this.part()
+    }
+  }
+}
+"#;
+    let invalid_report = checker.check("SingleWithTwoBuilders.ets", invalid_single);
+    assert!(invalid_report.diagnostics().iter().any(|diagnostic| matches!(
+        diagnostic,
+        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905220"
+    )));
+}
+
