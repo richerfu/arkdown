@@ -649,6 +649,7 @@ impl BuildCoordinator {
                     .with_compile_env(task_compile_env)
                     .with_plugin_hash(task_plugin_hash)
                     .with_diagnostics_checked(!args.skip_checker)
+                    .with_skip_linter(args.skip_linter.clone())
                     .with_additional_obfuscation_rule_files(
                         &module_obfuscation.dependency_rule_files,
                     )

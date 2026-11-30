@@ -1,11 +1,13 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const test = require('node:test')
 const { setTimeout: delay } = require('node:timers/promises')
 const { stripVTControlCharacters } = require('node:util')
 
-const { ArkdownPackageCli } = require('../js/arkdown-cli.js')
+const { ARKTS_LINTER_RULES, ArkdownPackageCli } = require('../js/arkdown-cli.js')
 
 test('package CLI parses native build options and explicit ArkTS 1.2', () => {
   const cli = new ArkdownPackageCli([], async () => ({ artifacts: [] }))
@@ -428,4 +430,70 @@ test('watch summaries accumulate the whole cycle and reset between rebuilds', as
     },
     streams,
   ).run()
+})
+
+test('package CLI parses --skip-linter without value and with specific rules', () => {
+  const cli = new ArkdownPackageCli([], async () => ({ artifacts: [] }))
+
+  assert.deepEqual(cli.parseBuildArgs(['--skip-linter']), { skipLinter: true })
+  assert.deepEqual(cli.parseBuildArgs(['--skip-linter', '--project', '/tmp/app']), {
+    skipLinter: true,
+    project: '/tmp/app',
+  })
+  assert.deepEqual(cli.parseBuildArgs(['--skip-linter', 'arkts-no-var']), {
+    skipLinter: ['arkts-no-var'],
+  })
+  assert.deepEqual(cli.parseBuildArgs(['--skip-linter=arkts-no-var,arkts-no-any-unknown']), {
+    skipLinter: ['arkts-no-var', 'arkts-no-any-unknown'],
+  })
+  assert.deepEqual(
+    cli.parseBuildArgs([
+      '--skip-linter',
+      'arkts-no-var',
+      '--skip-linter',
+      'ARKTS-SENDABLE-TYPEALIAS-DECLARATION',
+      '--skip-linter',
+      'arkts-no-side-effect-import-in-ts-import-ets',
+    ]),
+    {
+      skipLinter: [
+        'arkts-no-var',
+        'arkts-sendable-typeAlias-declaration',
+        'artkts-no-side-effect-import-in-ts-import-ets',
+      ],
+    },
+  )
+  assert.deepEqual(cli.parseBuildArgs(['--skip-linter', 'arkts-no-var', '--skip-linter']), {
+    skipLinter: true,
+  })
+  assert.throws(
+    () => cli.parseBuildArgs(['--skip-linter', 'arkts-unknown-rule']),
+    (error) => error.code === 'INVALID_ARKDOWN_CLI_OPTION',
+  )
+  assert.throws(
+    () => cli.parseBuildArgs(['--skip-linter=']),
+    (error) => error.code === 'INVALID_ARKDOWN_CLI_OPTION',
+  )
+})
+
+test('arkdown build --help documents --skip-linter and all built-in ArkTS linter rules in sync with Rust', async () => {
+  const { output, streams } = captureOutput()
+  const code = await new ArkdownPackageCli(['build', '--help'], {}, streams).run()
+  assert.equal(code, 0)
+  assert.match(output.stdout, /--skip-linter \[rule,\.\.\.\]/)
+  assert.match(output.stdout, new RegExp(`Built-in ArkTS Linter Rules \\(${ARKTS_LINTER_RULES.length}\\):`))
+  for (const [name, description] of ARKTS_LINTER_RULES) {
+    assert.ok(output.stdout.includes(name), `missing rule in help output: ${name}`)
+    assert.ok(output.stdout.includes(description), `missing rule description in help output: ${name}`)
+  }
+
+  const rustRegistry = fs.readFileSync(
+    path.resolve(__dirname, '../../../crates/arkdown-ets-checker/src/linter.rs'),
+    'utf8',
+  )
+  const rustRuleNames = [...rustRegistry.matchAll(/name: "([^"]+)"/g)].map((match) => match[1])
+  assert.deepEqual(
+    ARKTS_LINTER_RULES.map(([name]) => name),
+    rustRuleNames,
+  )
 })

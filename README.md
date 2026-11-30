@@ -144,7 +144,12 @@ the Zig executable must be available on `PATH`. ArkUI-X builds opt in with `--cr
 `--ignore-crossplatform-check` only when `11706007` should be reported as a warning instead of an error.
 Use `--skip-checker` for an explicit package-first build that omits ArkTS linter and TypeScript
 diagnostics. Arkdown still queries the type facts required by OXC transforms, so generated behavior
-for `@ObjectLink`, imported builders, annotations, and enums remains unchanged. The standalone
+for `@ObjectLink`, imported builders, annotations, and enums remains unchanged. Use `--skip-linter`
+to disable built-in ArkTS linter checks during build while keeping TypeScript diagnostics and
+transform type facts: pass `--skip-linter` without a value to disable all linter rules, or pass one
+or more rule names (for example `--skip-linter arkts-no-var` or
+`--skip-linter arkts-no-var,arkts-no-any-unknown`) to disable only those rules. Run
+`npx arkdown build --help` for the complete list of built-in ArkTS linter rules. The standalone
 `check` command always performs full validation.
 
 The selected product's `arkTSVersion` chooses ArkTS 1.1 or 1.2; products that

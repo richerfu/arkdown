@@ -502,3 +502,75 @@ fn one_shot_sdk_source_release_respects_strict_only_and_disabled_linter_options(
         assert_eq!(operations.last().unwrap(), "releaseSession");
     }
 }
+
+#[tokio::test]
+async fn build_skip_linter_disables_all_or_selected_rules_while_keeping_ts_checks() {
+    use arkdown_build::request::BuildRequest;
+    use arkdown_ets_checker::SkipLinter;
+
+    let temp = tempfile::tempdir().unwrap();
+    copy_fixture(&repo_root().join("tests/fixtures/minimal-hap"), temp.path()).unwrap();
+    fs::write(
+        temp.path().join("oh-package.json5"),
+        r#"{"modelVersion":"6.0.0","dependencies":{},"devDependencies":{}}"#,
+    )
+    .unwrap();
+    let linter_case = temp.path().join("entry/src/main/ets/pages/LinterCase.ets");
+    fs::write(
+        &linter_case,
+        "export type Result = Record<string, Object>;\nexport const result: Result = { code: 0 };\nexport class Fields { code: number = 0; }\nexport const indexed: number = new Fields()[0];\n",
+    )
+    .unwrap();
+    prepend_entry_import(temp.path(), "./LinterCase");
+
+    // Skipping only one rule still fails on the remaining linter rule.
+    let partial_err = arkdown_build::BuildService::new(BuildRequest {
+        project: Some(temp.path().into()),
+        target: "hap".into(),
+        mode: "debug".into(),
+        skip_linter: SkipLinter::parse_rules(["arkts-no-untyped-obj-literals"]).unwrap(),
+        sdk_plugin_host: sdk_plugin_host(),
+        ..Default::default()
+    })
+    .execute()
+    .await
+    .expect_err("unskipped linter rule must still fail the build");
+    let partial_msg = format!("{partial_err:#}");
+    assert!(!partial_msg.contains("arkts-no-untyped-obj-literals"), "{partial_msg}");
+    assert!(partial_msg.contains("arkts-no-props-by-index"), "{partial_msg}");
+
+    // Skipping all linter rules allows the build to succeed.
+    arkdown_build::BuildService::new(BuildRequest {
+        project: Some(temp.path().into()),
+        target: "hap".into(),
+        mode: "debug".into(),
+        skip_linter: SkipLinter::All,
+        sdk_plugin_host: sdk_plugin_host(),
+        ..Default::default()
+    })
+    .execute()
+    .await
+    .expect("skipping all linter rules must allow build to succeed");
+
+    // TypeScript type errors must still fail even when all linter rules are skipped.
+    fs::write(
+        &linter_case,
+        "export const badType: number = 'not-a-number';\n",
+    )
+    .unwrap();
+    let ts_err = arkdown_build::BuildService::new(BuildRequest {
+        project: Some(temp.path().into()),
+        target: "hap".into(),
+        mode: "debug".into(),
+        skip_linter: SkipLinter::All,
+        sdk_plugin_host: sdk_plugin_host(),
+        ..Default::default()
+    })
+    .execute()
+    .await
+    .expect_err("TypeScript type errors must remain active when --skip-linter is set");
+    assert!(
+        format!("{ts_err:#}").contains("not assignable to type 'number'"),
+        "{ts_err:#}"
+    );
+}

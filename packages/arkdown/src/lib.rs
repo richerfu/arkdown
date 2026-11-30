@@ -2383,6 +2383,11 @@ pub struct BuildConfig {
   pub ignore_crossplatform_check: Option<bool>,
   /// Skip build diagnostics while retaining checker facts required by source transforms.
   pub skip_checker: Option<bool>,
+  /// Skip built-in ArkTS linter checks during build: `true` disables all
+  /// rules, or pass one or more rule names (for example `'arkts-no-var'` or
+  /// `['arkts-no-any-unknown']`).
+  #[napi(ts_type = "boolean | string | string[]")]
+  pub skip_linter: Option<Either3<bool, String, Vec<String>>>,
   pub cache: Option<bool>,
   /// Node executable of the JavaScript process that owns this build. The JS
   /// service wrapper injects `process.execPath`; SDK subprocesses must not
@@ -2509,6 +2514,7 @@ pub fn build<'a>(
     is_crossplatform,
     ignore_crossplatform_check,
     skip_checker,
+    skip_linter,
     cache,
     node_executable,
     compile_plugin_path: _,
@@ -2565,6 +2571,16 @@ pub fn build<'a>(
     is_crossplatform: is_crossplatform.unwrap_or(false),
     ignore_crossplatform_check: ignore_crossplatform_check.unwrap_or(false),
     skip_checker: skip_checker.unwrap_or(false),
+    skip_linter: match skip_linter {
+      None | Some(Either3::A(false)) => arkdown_ets_checker::SkipLinter::None,
+      Some(Either3::A(true)) => arkdown_ets_checker::SkipLinter::All,
+      Some(Either3::B(rule)) => {
+        arkdown_ets_checker::SkipLinter::parse_rules([rule]).map_err(napi::Error::from_reason)?
+      }
+      Some(Either3::C(rules)) => {
+        arkdown_ets_checker::SkipLinter::parse_rules(rules).map_err(napi::Error::from_reason)?
+      }
+    },
     cache: cache.unwrap_or(true),
     node_executable: node_executable.map(std::path::PathBuf::from),
 
@@ -2640,6 +2656,7 @@ struct PackageBuildArgs {
   is_crossplatform: bool,
   ignore_crossplatform_check: bool,
   skip_checker: bool,
+  skip_linter: arkdown_ets_checker::SkipLinter,
   cache: bool,
   node_executable: Option<std::path::PathBuf>,
   sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
@@ -2693,6 +2710,7 @@ async fn run_build(
     is_crossplatform: package_args.is_crossplatform,
     ignore_crossplatform_check: package_args.ignore_crossplatform_check,
     skip_checker: package_args.skip_checker,
+    skip_linter: package_args.skip_linter,
     cache: package_args.cache,
     // Hot-rebuild flags are always false when invoked via the Node.js API
     // — only the watch stage sets them for incremental rebuilds.
