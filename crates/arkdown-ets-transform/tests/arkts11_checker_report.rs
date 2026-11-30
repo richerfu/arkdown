@@ -494,6 +494,17 @@ struct ValidGridHost {
         .template('card', (item: RepeatItem<string>) => {
           CustomGridItem()
         })
+      ForEach(
+        this.items,
+        (item: string) => {
+          GridItem() {
+            Text(item)
+          }
+        },
+        (item: string) => {
+          return item;
+        },
+      )
     }
   }
 }
@@ -520,10 +531,13 @@ struct InvalidRepeatChild {
 }
 "#;
     let invalid_report = checker.check("InvalidRepeatChild.ets", invalid_repeat_child);
-    assert!(invalid_report.diagnostics().iter().any(|diagnostic| matches!(
-        diagnostic,
-        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905219"
-    )));
+    assert!(invalid_report
+        .diagnostics()
+        .iter()
+        .any(|diagnostic| matches!(
+            diagnostic,
+            EtsTransformError::CodedDiagnostic { code, .. } if code == "10905219"
+        )));
 }
 
 #[test]
@@ -606,9 +620,11 @@ struct SingleWithTwoBuilders {
 }
 "#;
     let invalid_report = checker.check("SingleWithTwoBuilders.ets", invalid_single);
-    assert!(invalid_report.diagnostics().iter().any(|diagnostic| matches!(
-        diagnostic,
-        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905220"
-    )));
+    assert!(invalid_report
+        .diagnostics()
+        .iter()
+        .any(|diagnostic| matches!(
+            diagnostic,
+            EtsTransformError::CodedDiagnostic { code, .. } if code == "10905220"
+        )));
 }
-
