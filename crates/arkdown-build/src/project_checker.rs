@@ -19,7 +19,7 @@ use arkdown_ets_checker::{
     NativeDiagnostic, NativeOhSdkCheckPlugin, NativeOhSdkClassCheckPlugin, NativeOhSdkConfig,
     NativeOhSdkPluginHost, NativeProcessedSource, NativeProgram, NativeProgramFileChanges,
     NativeProgramSourceGraph, NativeResolvedTypeIdentity, NativeSourcePreprocessor,
-    NativeTypeQueryRange, NativeTypeSession,
+    NativeTypeQueryRange, NativeTypeSession, SkipLinter,
 };
 use arkdown_ets_transform::{
     transform::component_meta::ComponentMetadata, AnnotationConstant, AnnotationImportDisposition,
@@ -229,6 +229,7 @@ pub struct ProjectSemanticChecker<'a> {
     sdk_root: Option<PathBuf>,
     cache_path: Option<PathBuf>,
     check_declarations: bool,
+    skip_linter: SkipLinter,
     sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
     heap_reclaimer: Option<Arc<dyn crate::request::BuildHeapReclaimer>>,
     evict_source_texts: bool,
@@ -312,11 +313,20 @@ impl<'a> ProjectSemanticChecker<'a> {
             sdk_root: None,
             cache_path: None,
             check_declarations: false,
+            skip_linter: SkipLinter::None,
             sdk_plugin_host: None,
             heap_reclaimer: None,
             evict_source_texts: false,
             crossplatform_dependencies: FxHashMap::default(),
         }
+    }
+
+    pub fn with_skip_linter(mut self, skip_linter: SkipLinter) -> Self {
+        if skip_linter.skips_all() {
+            self.compiler_options.need_do_ark_ts_linter = false;
+        }
+        self.skip_linter = skip_linter;
+        self
     }
 
     pub(crate) fn with_source_text_eviction(mut self, enabled: bool) -> Self {
@@ -464,6 +474,9 @@ impl<'a> ProjectSemanticChecker<'a> {
             });
         }
         self.compiler_options.allow_js = self.compiler_options.need_do_ark_ts_linter;
+        if self.skip_linter.skips_all() {
+            self.compiler_options.need_do_ark_ts_linter = false;
+        }
         self.compiler_options.oh_api_compatibility_check = if matches!(
             build_option.strict_mode.api_compatibility_check,
             Some(arkdown_core::ApiCompatibilityCheckLevel::Error)
@@ -911,6 +924,11 @@ impl<'a> ProjectSemanticChecker<'a> {
         )
         .convert(native_type_facts, native_transform_type_facts)?;
         if mode.checks_diagnostics() {
+            if self.skip_linter.skips_all() {
+                linter.clear();
+            } else if self.skip_linter.is_active() {
+                linter.retain(|diagnostic| !self.skip_linter.skips_diagnostic(&diagnostic.text));
+            }
             linter = self.prepare_linter_diagnostics(linter)?;
             self.apply_ui_diagnostic_rules(&mut linter, &inputs.ui_props, &inputs.new_extend_names);
             self.apply_ui_diagnostic_rules(&mut result, &inputs.ui_props, &inputs.new_extend_names);
@@ -1066,7 +1084,7 @@ impl<'a> ProjectSemanticChecker<'a> {
     }
 
     fn ignored_diagnostic_files(&self, graph: &NativeProgramSourceGraph) -> BTreeSet<PathBuf> {
-        if !self.compiler_options.need_do_ark_ts_linter {
+        if !self.compiler_options.need_do_ark_ts_linter && !self.skip_linter.skips_all() {
             return BTreeSet::new();
         }
         let type_references = graph

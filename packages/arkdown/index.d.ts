@@ -390,6 +390,12 @@ export interface BuildConfig {
   ignoreCrossplatformCheck?: boolean
   /** Skip build diagnostics while retaining checker facts required by source transforms. */
   skipChecker?: boolean
+  /**
+   * Skip built-in ArkTS linter checks during build: `true` disables all
+   * rules, or pass one or more rule names (for example `'arkts-no-var'` or
+   * `['arkts-no-any-unknown']`).
+   */
+  skipLinter?: boolean | string | string[]
   cache?: boolean
   /**
    * Node executable of the JavaScript process that owns this build. The JS

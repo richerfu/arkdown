@@ -69,6 +69,7 @@ pub(super) struct WatchStageInput {
     pub(super) is_crossplatform: bool,
     pub(super) ignore_crossplatform_check: bool,
     pub(super) skip_checker: bool,
+    pub(super) skip_linter: arkdown_ets_checker::SkipLinter,
     pub(super) cache: bool,
     pub(super) package_plugins: Vec<PackagePlugin>,
     pub(super) node_executable: Option<PathBuf>,
@@ -152,6 +153,7 @@ impl WatchStageInput {
             is_crossplatform: args.is_crossplatform,
             ignore_crossplatform_check: args.ignore_crossplatform_check,
             skip_checker: args.skip_checker,
+            skip_linter: args.skip_linter.clone(),
             cache: args.cache,
             package_plugins,
             node_executable: args.node_executable.clone(),
@@ -214,6 +216,7 @@ impl WatchStage {
         let is_crossplatform = input.is_crossplatform;
         let ignore_crossplatform_check = input.ignore_crossplatform_check;
         let skip_checker = input.skip_checker;
+        let skip_linter = input.skip_linter;
         let cache = input.cache;
         let package_plugins = input.package_plugins;
         let node_executable = input.node_executable;
@@ -379,6 +382,7 @@ impl WatchStage {
                     is_crossplatform,
                     ignore_crossplatform_check,
                     skip_checker,
+                    skip_linter: skip_linter.clone(),
                     cache,
                     skip_resource: is_hot,
                     skip_profile: is_hot,

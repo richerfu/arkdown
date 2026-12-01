@@ -238,6 +238,7 @@ impl SelfConsistencyOracle {
         is_crossplatform: false,
         ignore_crossplatform_check: false,
         skip_checker: false,
+        skip_linter: Default::default(),
         preview_transform_mode: false,
         disable_abc_cache,
         cache_file: None,

@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 use arkdown_core::ArktsLanguageVersion;
-use arkdown_ets_checker::NativeOhSdkPluginHost;
+use arkdown_ets_checker::{NativeOhSdkPluginHost, SkipLinter};
 use arkdown_watcher::WatchInvalidationBatch;
 
 /// Allocation owners may reclaim unused pages after a build stage releases its data.
@@ -311,6 +311,10 @@ pub struct BuildRequest {
     /// checker-owned type facts required by OXC transforms. This affects build
     /// validation only; emitted-source behavior stays identical.
     pub skip_checker: bool,
+    /// Skip built-in ArkTS linter checks during build (`All` disables all rules;
+    /// `Rules` disables only the specified canonical rule names). TypeScript
+    /// syntactic/semantic diagnostics and transform type facts remain active.
+    pub skip_linter: SkipLinter,
     /// Enable coarse build cache and ABC ProgramCache handoff.
     pub cache: bool,
 

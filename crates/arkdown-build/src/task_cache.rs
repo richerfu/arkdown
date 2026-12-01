@@ -2,6 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use arkdown_core::{ArkdownConfig, ArktsLanguageVersion, BuildMode, ObfuscationConfig};
+use arkdown_ets_checker::SkipLinter;
 use arkdown_path::{ArtifactPathSerializer, SourceFileName};
 use arkdown_profile::LoaderJson;
 use arkdown_session::BuildSession;
@@ -51,6 +52,9 @@ pub struct TaskInputs {
     pub schema_version: u32,
     /// A facts-only build cannot satisfy a later full diagnostic request.
     pub diagnostics_checked: bool,
+    /// Linter rules skipped during this build; a build that skipped a rule
+    /// cannot satisfy a later build that enforces that rule.
+    pub skip_linter: SkipLinter,
     pub source_hash: String,
     pub obfuscation_hash: u64,
     pub sdk_version: String,
@@ -70,7 +74,7 @@ pub struct TaskInputs {
 }
 
 const TASK_INPUTS_FILE: &str = ".task_inputs";
-const TASK_INPUTS_SCHEMA_VERSION: u32 = 10;
+const TASK_INPUTS_SCHEMA_VERSION: u32 = 11;
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
@@ -174,6 +178,7 @@ impl TaskInputs {
         TaskInputs {
             schema_version: TASK_INPUTS_SCHEMA_VERSION,
             diagnostics_checked: false,
+            skip_linter: SkipLinter::None,
             source_hash: snapshot.source_hash.clone(),
             obfuscation_hash,
             sdk_version,
@@ -198,6 +203,11 @@ impl TaskInputs {
 
     pub fn with_diagnostics_checked(mut self, checked: bool) -> Self {
         self.diagnostics_checked = checked;
+        self
+    }
+
+    pub fn with_skip_linter(mut self, skip_linter: SkipLinter) -> Self {
+        self.skip_linter = skip_linter;
         self
     }
 
@@ -351,7 +361,9 @@ impl TaskInputs {
             return false;
         };
         stored.schema_version == self.schema_version
-            && (!self.diagnostics_checked || stored.diagnostics_checked)
+            && (!self.diagnostics_checked
+                || (stored.diagnostics_checked
+                    && stored.skip_linter.is_subset_of(&self.skip_linter)))
             && stored.source_hash == self.source_hash
             && stored.obfuscation_hash == self.obfuscation_hash
             && stored.sdk_version == self.sdk_version
@@ -373,6 +385,7 @@ impl TaskInputs {
         let stored = StoredTaskInputs {
             schema_version: self.schema_version,
             diagnostics_checked: self.diagnostics_checked,
+            skip_linter: self.skip_linter.clone(),
             source_hash: self.source_hash.clone(),
             obfuscation_hash: self.obfuscation_hash,
             sdk_version: self.sdk_version.clone(),
@@ -398,6 +411,8 @@ struct StoredTaskInputs {
     schema_version: u32,
     #[serde(default)]
     diagnostics_checked: bool,
+    #[serde(default)]
+    skip_linter: SkipLinter,
     #[serde(default)]
     source_hash: String,
     obfuscation_hash: u64,
@@ -694,6 +709,38 @@ mod tests {
             facts.matches_cached(temp.path()),
             "full checking satisfies a facts-only request"
         );
+    }
+
+    #[test]
+    fn skip_linter_cache_certification_respects_rule_subset_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = make_config();
+        let loader = make_loader(vec!["./ets/Index.ets".into()], "/tmp/cache");
+        let base = TaskInputs::compute(&config, &loader, &make_snapshot("index"))
+            .with_diagnostics_checked(true);
+        let full = base.clone();
+        let skip_var = base
+            .clone()
+            .with_skip_linter(SkipLinter::parse_rules(["arkts-no-var"]).unwrap());
+        let skip_any = base
+            .clone()
+            .with_skip_linter(SkipLinter::parse_rules(["arkts-no-any-unknown"]).unwrap());
+        let skip_all = base.with_skip_linter(SkipLinter::All);
+
+        skip_var.save(temp.path()).unwrap();
+        assert!(!full.matches_cached(temp.path()));
+        assert!(skip_var.matches_cached(temp.path()));
+        assert!(!skip_any.matches_cached(temp.path()));
+        assert!(skip_all.matches_cached(temp.path()));
+
+        skip_all.save(temp.path()).unwrap();
+        assert!(!full.matches_cached(temp.path()));
+        assert!(!skip_var.matches_cached(temp.path()));
+        assert!(skip_all.matches_cached(temp.path()));
+
+        full.save(temp.path()).unwrap();
+        assert!(skip_var.matches_cached(temp.path()));
+        assert!(skip_all.matches_cached(temp.path()));
     }
 
     #[test]

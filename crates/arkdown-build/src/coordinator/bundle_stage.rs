@@ -305,6 +305,7 @@ impl BuildCoordinator {
                     .with_compile_env(bundle_compile_env.clone())
                     .with_plugin_hash(task_plugin_hash)
                     .with_diagnostics_checked(!args.skip_checker)
+                    .with_skip_linter(args.skip_linter.clone())
                     .with_additional_obfuscation_rule_files(
                         &module_obfuscation.dependency_rule_files,
                     )
@@ -497,7 +498,8 @@ impl BuildCoordinator {
                         std::iter::empty(),
                         std::iter::empty(),
                     )
-                };
+                }
+                .with_skip_linter(args.skip_linter.clone());
                 let semantic_mode = if args.skip_checker {
                     crate::project_checker::ProjectSemanticMode::TransformFactsOnly
                 } else {

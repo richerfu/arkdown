@@ -47,6 +47,161 @@ const BUILD_APPEND_OPTIONS = new Map([
   ['--compile-plugin-path', 'compilePluginPath'],
 ])
 
+const ARKTS_LINTER_RULES = Object.freeze([
+  ['arkts-no-any-unknown', 'Use explicit types instead of "any", "unknown"'],
+  ['arkts-no-symbol', '"Symbol()" API is not supported'],
+  ['arkts-no-untyped-obj-literals', 'Object literal must correspond to some explicitly declared class or interface'],
+  ['arkts-no-noninferrable-arr-literals', 'Array literals must contain elements of only inferrable types'],
+  ['arkts-identifiers-as-prop-names', 'Objects with property names that are not identifiers are not supported'],
+  ['arkts-no-type-query', '"typeof" operator is allowed only in expression contexts'],
+  ['arkts-no-is', 'Type guarding is supported with "instanceof" and "as"'],
+  ['arkts-no-destruct-params', 'Destructuring parameter declarations are not supported'],
+  ['arkts-no-generators', 'Generator functions are not supported'],
+  ['arkts-no-decl-merging', 'Declaration merging is not supported'],
+  ['arkts-no-enum-merging', '"enum" declaration merging is not supported'],
+  ['arkts-extends-only-class', 'Interfaces cannot extend classes'],
+  ['arkts-no-indexed-signatures', 'Indexed signatures are not supported'],
+  ['arkts-no-with', '"with" statement is not supported'],
+  ['arkts-limited-throw', '"throw" statements cannot accept values of arbitrary types'],
+  ['arkts-no-aliases-by-index', 'Indexed access types are not supported'],
+  ['arkts-no-for-in', '"for .. in" is not supported'],
+  ['arkts-no-in', '"in" operator is not supported'],
+  ['arkts-no-func-expressions', 'Use arrow functions instead of function expressions'],
+  ['arkts-no-intersection-types', 'Use inheritance instead of intersection types'],
+  ['arkts-no-obj-literals-as-types', 'Object literals cannot be used as type declarations'],
+  ['arkts-no-comma-outside-loops', 'The comma operator "," is supported only in "for" loops'],
+  ['arkts-no-implicit-return-types', 'Function return type inference is limited'],
+  ['arkts-no-class-literals', 'Class literals are not supported'],
+  ['arkts-no-destruct-assignment', 'Destructuring assignment is not supported'],
+  ['arkts-no-destruct-decls', 'Destructuring variable declarations are not supported'],
+  ['arkts-no-var', 'Use "let" instead of "var"'],
+  ['arkts-no-types-in-catch', 'Type annotation in catch clause is not supported'],
+  ['arkts-no-delete', '"delete" operator is not supported'],
+  ['arkts-unique-names', 'Use unique names for types and namespaces.'],
+  ['arkts-no-polymorphic-unops', 'Unary operators "+", "-" and "~" work only on numbers'],
+  ['arkts-no-ctor-signatures-type', 'Use "class" instead of a type with constructor signature'],
+  ['arkts-no-ctor-signatures-iface', 'Construct signatures are not supported in interfaces'],
+  ['arkts-no-ctor-signatures-funcs', 'Constructor function type is not supported'],
+  ['arkts-no-call-signatures', 'Use "class" instead of a type with call signature'],
+  ['arkts-as-casts', 'Only "as T" syntax is supported for type casts'],
+  ['arkts-no-private-identifiers', 'Private "#" identifiers are not supported'],
+  ['arkts-no-nested-funcs', 'Nested functions are not supported'],
+  ['arkts-no-conditional-types', 'Conditional types are not supported'],
+  ['arkts-no-mapped-types', 'Mapped type expression is not supported'],
+  ['arkts-no-ns-as-obj', 'Namespaces cannot be used as objects'],
+  ['arkts-no-classes-as-obj', 'Classes cannot be used as objects'],
+  ['arkts-no-ns-statements', 'Non-declaration statements in namespaces are not supported'],
+  ['arkts-no-standalone-this', 'Using "this" inside stand-alone functions is not supported'],
+  ['arkts-no-props-by-index', 'Indexed access is not supported for fields'],
+  ['arkts-no-jsx', 'JSX expressions are not supported'],
+  [
+    'arkts-no-enum-mixed-types',
+    'Enumeration members can be initialized only with compile time expressions of the same type',
+  ],
+  ['arkts-implements-only-iface', 'Classes cannot be specified in "implements" clause'],
+  ['arkts-no-method-reassignment', 'Reassigning object methods is not supported'],
+  ['arkts-no-multiple-static-blocks', 'Only one static block is supported'],
+  ['arkts-no-typing-with-this', 'Type notation using "this" is not supported'],
+  ['arkts-no-extend-same-prop', 'Interface can not extend interfaces with the same method'],
+  ['arkts-no-structural-typing', 'Structural typing is not supported'],
+  ['arkts-no-export-assignment', '"export = ..." assignment is not supported'],
+  ['arkts-no-require', '"require" and "import" assignment are not supported'],
+  ['arkts-no-inferred-generic-params', 'Type inference in case of generic function calls is limited'],
+  ['arkts-no-ctor-prop-decls', 'Declaring fields in "constructor" is not supported'],
+  ['arkts-instanceof-ref-types', '"instanceof" operator is partially supported'],
+  ['arkts-no-ambient-decls', 'Ambient module declaration is not supported'],
+  ['arkts-no-module-wildcards', 'Wildcards in module names are not supported'],
+  ['arkts-no-umd', 'Universal module definitions (UMD) are not supported'],
+  ['arkts-no-new-target', '"new.target" is not supported'],
+  ['arkts-no-definite-assignment', 'Definite assignment assertions are not supported'],
+  ['arkts-no-prototype-assignment', 'Prototype assignment is not supported'],
+  ['arkts-no-globalthis', '"globalThis" is not supported'],
+  ['arkts-no-utility-types', 'Some of utility types are not supported'],
+  ['arkts-no-func-props', 'Declaring properties on functions is not supported'],
+  ['arkts-no-func-apply-call', "'Function.apply', 'Function.call' are not supported"],
+  ['arkts-no-func-bind', "'Function.bind' is not supported"],
+  ['arkts-no-as-const', '"as const" assertions are not supported'],
+  ['arkts-no-import-assertions', 'Import assertions are not supported'],
+  [
+    'arkts-no-spread',
+    'It is possible to spread only arrays or classes derived from arrays into the rest parameter or array literals',
+  ],
+  ['arkts-limited-stdlib', 'Usage of standard library is restricted'],
+  ['arkts-strict-typing-required', 'Switching off type checks with in-place comments is not allowed'],
+  ['arkts-no-misplaced-imports', '"import" statements after other statements are not allowed'],
+  ['arkts-limited-esobj', "Usage of 'ESObject' type is restricted"],
+  ['arkts-sendable-class-inheritance', 'The inheritance for "Sendable" classes is limited'],
+  ['arkts-sendable-prop-types', 'Properties in "Sendable" classes and interfaces must have a Sendable data type'],
+  ['arkts-sendable-definite-assignment', 'Definite assignment assertion is not allowed in "Sendable" classes'],
+  ['arkts-sendable-generic-types', 'Type arguments of generic "Sendable" type must be a "Sendable" data type'],
+  ['arkts-sendable-imported-variables', 'Only imported variables can be captured by "Sendable" class'],
+  ['arkts-sendable-class-decorator', 'Only "@Sendable" decorator can be used on "Sendable" class'],
+  [
+    'arkts-sendable-obj-init',
+    'Objects of "Sendable" type can not be initialized using object literal or array literal',
+  ],
+  ['arkts-sendable-computed-prop-name', 'Computed property names are not allowed in "Sendable" classes and interfaces'],
+  ['arkts-sendable-as-expr', 'Casting "Non-sendable" data to "Sendable" type is not allowed'],
+  ['arkts-no-side-effects-imports', 'Importing a module for side-effects only is not supported in shared module'],
+  ['arkts-shared-module-exports', 'Only "Sendable" entities can be exported in shared module'],
+  ['arkts-shared-module-no-wildcard-export', '"export * from ..." is not allowed in shared module'],
+  [
+    'arkts-no-ts-import-ets',
+    'Only "Sendable" classes and "Sendable" interfaces are allowed for importing from ets into ts file',
+  ],
+  [
+    'arkts-no-ts-sendable-type-inheritance',
+    'In ts files, "Sendable" types cannot be used in implements and extends clauses',
+  ],
+  [
+    'arkts-no-dts-sendable-type-export',
+    'In sdk ts files, "Sendable" class and "Sendable" interface can not be exported',
+  ],
+  ['arkts-no-ts-re-export-ets', 'In ts files, entities from ets files can not be re-exported'],
+  ['arkts-no-namespace-import-in-ts-import-ets', 'Namespace import is not allowed for importing from ets to ts file'],
+  [
+    'artkts-no-side-effect-import-in-ts-import-ets',
+    'Side effect import is not allowed for importing from ets to ts file',
+  ],
+  ['arkts-sendable-explicit-field-type', 'Field in sendable class must have type annotation'],
+  ['arkts-sendable-function-imported-variables', 'Only imported variables can be captured by "Sendable" function'],
+  ['arkts-sendable-function-decorator', 'Only "@Sendable" decorator can be used on "Sendable" function'],
+  ['arkts-sendable-typealias-decorator', 'Only "@Sendable" decorator can be used on "Sendable" typeAlias'],
+  ['arkts-sendable-typeAlias-declaration', 'Only "FunctionType" can declare "Sendable" typeAlias'],
+  [
+    'arkts-sendable-function-assignment',
+    'Only "Sendable" function or "Sendable" typeAlias object can be assigned to "Sendable" typeAlias',
+  ],
+  [
+    'arkts-sendable-function-overload-decorator',
+    'When declaring "@Sendable" overloaded function, needs to add "@Sendable" decorator on each function',
+  ],
+  ['arkts-sendable-function-property', 'The property of "Sendable" function is limited'],
+  ['arkts-sendable-function-as-expr', 'Casting "Non-sendable" function to "Sendable" typeAlias is not allowed'],
+  [
+    'arkts-sendable-decorator-limited',
+    'The "@Sendable" decorator can only be used on "class", "function" and "typeAlias"',
+  ],
+  [
+    'arkts-sendable-beta-compatible',
+    'Sendable functions and sendable typealias are not available when compatibleSdkVersionStage is lowering than beta3 of API12',
+  ],
+  [
+    'arkts-taskpool-concurrent-function-args',
+    'The function passed to taskpool must be an ordinary function decorated with "@Concurrent"',
+  ],
+  ['arkts-no-ambiguity-obj-literal', 'The object literal is ambiguity, the type of 1.2 cannot exist'],
+])
+
+const ARKTS_LINTER_RULE_LOOKUP = new Map([
+  ...ARKTS_LINTER_RULES.map(([name]) => [name.toLowerCase(), name]),
+  ['arkts-no-side-effect-import-in-ts-import-ets', 'artkts-no-side-effect-import-in-ts-import-ets'],
+])
+
+function formatArktsLinterRulesHelp() {
+  return ARKTS_LINTER_RULES.map(([name, description]) => `  ${name.padEnd(48)} ${description}`).join('\n')
+}
+
 class JsCliArgumentParser {
   constructor(command, args) {
     this.command = command
@@ -85,6 +240,20 @@ class JsCliArgumentParser {
         const key = BUILD_APPEND_OPTIONS.get(option)
         const value = this.value(++index, option)
         config[key] = config[key] === undefined ? value : [config[key]].flat().concat(value)
+        continue
+      }
+      if (option === '--skip-linter') {
+        const next = this.args[index + 1]
+        if (next === undefined || next.startsWith('-')) {
+          config.skipLinter = true
+        } else {
+          index += 1
+          this.appendSkipLinterRules(config, next)
+        }
+        continue
+      }
+      if (option.startsWith('--skip-linter=')) {
+        this.appendSkipLinterRules(config, option.slice('--skip-linter='.length))
         continue
       }
       if (option === '--no-cache') {
@@ -173,6 +342,29 @@ class JsCliArgumentParser {
     }
   }
 
+  appendSkipLinterRules(config, rawValue) {
+    const parts = rawValue.split(',')
+    const rules = []
+    for (const part of parts) {
+      const trimmed = part.trim()
+      if (trimmed.length === 0) {
+        this.invalid('--skip-linter', rawValue, 'a built-in ArkTS linter rule name')
+      }
+      const canonical = ARKTS_LINTER_RULE_LOOKUP.get(trimmed.toLowerCase())
+      if (canonical === undefined) {
+        this.invalid(
+          '--skip-linter',
+          trimmed,
+          'a built-in ArkTS linter rule name (run `arkdown build --help` for the complete list)',
+        )
+      }
+      rules.push(canonical)
+    }
+    if (config.skipLinter === true) return
+    const existing = Array.isArray(config.skipLinter) ? config.skipLinter : []
+    config.skipLinter = [...new Set([...existing, ...rules])]
+  }
+
   invalid(option, value, expected) {
     const error = new Error(`${option} must be ${expected}: ${value}`)
     error.code = 'INVALID_ARKDOWN_CLI_OPTION'
@@ -190,8 +382,8 @@ function createPackageRuntime() {
   return require('..')
 }
 
-function writeStdout(message) {
-  process.stdout.write(`${message}\n`)
+function writeStdout(message, stream = process.stdout) {
+  stream.write(`${message}\n`)
 }
 
 function writeStderr(message) {
@@ -451,7 +643,8 @@ Examples:
   }
 
   printBuildHelp() {
-    writeStdout(`arkdown build
+    writeStdout(
+      `arkdown build
 
 Options:
   --project <dir>     Project root. Defaults to current directory.
@@ -490,12 +683,23 @@ Options:
                       Downgrade cross-platform API errors to warnings.
   --skip-checker      Skip ArkTS linter and TypeScript build diagnostics while
                       retaining type facts required for correct transforms.
+  --skip-linter [rule,...]
+                      Disable built-in ArkTS linter checks during build while
+                      keeping TypeScript diagnostics and transform type facts.
+                      Without a value, disables all built-in linter rules.
+                      Pass a rule name or comma-separated list (repeatable)
+                      to disable only specific rules.
   --cache-file <path> Override es2abc cache file.
   --hvigor-plugin-file <path>
                       Load a compatible TS/JS compile-plugin module.
   --compile-plugin-path <path>
                       Load a TS/JS compile-plugin module. May be repeated.
-  --no-cache          Disable coarse build cache and ABC cache.`)
+  --no-cache          Disable coarse build cache and ABC cache.
+
+Built-in ArkTS Linter Rules (${ARKTS_LINTER_RULES.length}):
+${formatArktsLinterRulesHelp()}`,
+      this.output?.stdout,
+    )
   }
 
   printCheckHelp() {
@@ -547,5 +751,6 @@ if (
 }
 
 module.exports = {
+  ARKTS_LINTER_RULES,
   ArkdownPackageCli,
 }
