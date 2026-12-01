@@ -830,11 +830,12 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
 
     fn check_ui_statement(&mut self, statement: &Statement<'_>, parent: Option<&str>) {
         match statement {
+            Statement::EmptyStatement(_) => {}
             Statement::ExpressionStatement(expression) => {
                 if let Expression::ArkUIComponentExpression(component) = &expression.expression {
                     self.check_ui_component_children(component, parent);
                 } else if let Expression::CallExpression(call) = &expression.expression {
-                    self.check_custom_component_call(call);
+                    self.check_custom_component_call(call, parent);
                 } else if let Expression::StaticMemberExpression(member) = &expression.expression {
                     self.error(
                         "10905206",
@@ -905,9 +906,10 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
         }
         if component_name == Some("Repeat") {
             self.check_repeat_template_reusable_v2(component);
+            self.check_repeat_chain_callbacks(component, parent);
         }
         if Self::is_iteration_component(component) {
-            for argument in &component.arguments {
+            if let Some(argument) = component.arguments.get(1) {
                 self.check_iteration_argument(argument, parent);
             }
         }
@@ -922,6 +924,34 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
                 oxc_ast::ast::ArkUIChild::Expression(expression) => {
                     self.check_ui_expression(expression, component_name);
                 }
+            }
+        }
+    }
+
+    fn repeat_callback_argument<'node, 'ast>(
+        method: &str,
+        arguments: &'node [Argument<'ast>],
+    ) -> Option<&'node Argument<'ast>> {
+        match method {
+            "each" => arguments.first(),
+            "template" => arguments.get(1),
+            _ => None,
+        }
+    }
+
+    fn check_repeat_chain_callbacks(
+        &mut self,
+        component: &ArkUIComponentExpression<'_>,
+        parent: Option<&str>,
+    ) {
+        for chain in &component.chain_expressions {
+            let Expression::StaticMemberExpression(member) = &chain.callee else {
+                continue;
+            };
+            if let Some(argument) =
+                Self::repeat_callback_argument(member.property.name.as_str(), &chain.arguments)
+            {
+                self.check_iteration_argument(argument, parent);
             }
         }
     }
@@ -1123,16 +1153,43 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
         }
     }
 
-    fn check_custom_component_call(&mut self, call: &oxc_ast::ast::CallExpression<'_>) {
+    fn check_custom_component_call(
+        &mut self,
+        call: &oxc_ast::ast::CallExpression<'_>,
+        parent: Option<&str>,
+    ) {
         let Some((name, arguments, span)) = Self::custom_component_base_call(call) else {
             return;
         };
         if name == "Repeat" {
             self.check_repeat_template_call(call);
+            self.check_repeat_call_callbacks(call, parent);
+        } else if matches!(name, "ForEach" | "LazyForEach") {
+            if let Some(argument) = arguments.get(1) {
+                self.check_iteration_argument(argument, parent);
+            }
         }
         self.check_custom_component_arguments(name, arguments, span);
         let attributes = Self::custom_component_call_attributes(call);
         self.check_custom_component_reuse(name, span, attributes.as_slice());
+    }
+
+    fn check_repeat_call_callbacks(
+        &mut self,
+        mut call: &oxc_ast::ast::CallExpression<'_>,
+        parent: Option<&str>,
+    ) {
+        while let Expression::StaticMemberExpression(member) = &call.callee {
+            if let Some(argument) =
+                Self::repeat_callback_argument(member.property.name.as_str(), &call.arguments)
+            {
+                self.check_iteration_argument(argument, parent);
+            }
+            let Expression::CallExpression(inner) = &member.object else {
+                break;
+            };
+            call = inner;
+        }
     }
 
     fn check_repeat_template_call(&mut self, mut call: &oxc_ast::ast::CallExpression<'_>) {
@@ -1798,6 +1855,9 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
             Expression::ArkUIComponentExpression(component) => {
                 self.check_ui_component_children(component, parent);
             }
+            Expression::CallExpression(call) => {
+                self.check_custom_component_call(call, parent);
+            }
             Expression::ConditionalExpression(expression) => {
                 self.check_ui_expression(&expression.consequent, parent);
                 self.check_ui_expression(&expression.alternate, parent);
@@ -1809,8 +1869,21 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
         }
     }
 
+    fn unwrap_arrow_function<'node, 'ast>(
+        argument: &'node Argument<'ast>,
+    ) -> Option<&'node oxc_ast::ast::ArrowFunctionExpression<'ast>> {
+        let mut expression = argument.as_expression()?;
+        while let Expression::ParenthesizedExpression(parenthesized) = expression {
+            expression = &parenthesized.expression;
+        }
+        match expression {
+            Expression::ArrowFunctionExpression(arrow) => Some(arrow.as_ref()),
+            _ => None,
+        }
+    }
+
     fn check_iteration_argument(&mut self, argument: &Argument<'_>, parent: Option<&str>) {
-        let Some(Expression::ArrowFunctionExpression(arrow)) = argument.as_expression() else {
+        let Some(arrow) = Self::unwrap_arrow_function(argument) else {
             return;
         };
         match &arrow.body {
@@ -1896,8 +1969,7 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
             .component_metadata
             .is_some_and(|metadata| metadata.is_single_child_component(component_name))
             || toggle_type == Some("Button");
-        if single && (component.children.len() > 3 || self.component_children_count(component) > 1)
-        {
+        if single && self.component_children_count(component) > 1 {
             if let Some(toggle_type) = toggle_type {
                 self.error(
                     "10905221",
@@ -1938,8 +2010,8 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
         if component_name == "Button"
             && component
                 .arguments
-                .iter()
-                .any(Self::is_button_label_argument)
+                .first()
+                .is_some_and(Self::is_button_label_argument)
         {
             self.error(
                 "10905202",
@@ -2009,7 +2081,7 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
     fn arkui_child_count(&self, child: &ArkUIChild<'_>) -> usize {
         match child {
             ArkUIChild::Component(component) => {
-                if Self::is_iteration_component(component) {
+                if Self::is_iteration_component(component) || Self::is_repeat_component(component) {
                     2
                 } else {
                     1
@@ -2046,7 +2118,16 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
     fn expression_child_count(&self, expression: &Expression<'_>) -> usize {
         match expression {
             Expression::ArkUIComponentExpression(component) => {
-                if Self::is_iteration_component(component) {
+                if Self::is_iteration_component(component) || Self::is_repeat_component(component) {
+                    2
+                } else {
+                    1
+                }
+            }
+            Expression::CallExpression(call) => {
+                if Self::custom_component_base_call(call).is_some_and(|(name, _, _)| {
+                    matches!(name, "ForEach" | "LazyForEach" | "Repeat")
+                }) {
                     2
                 } else {
                     1
@@ -2095,18 +2176,59 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
         if Self::is_iteration_component(component) {
             return component
                 .arguments
-                .iter()
-                .any(|argument| self.argument_has_disallowed_child(argument, allowed));
+                .get(1)
+                .is_some_and(|argument| self.argument_has_disallowed_child(argument, allowed));
         }
-        matches!(
-            &component.callee,
-            Expression::Identifier(identifier)
-                if !allowed.iter().any(|name| name == identifier.name.as_str())
-        )
+        if Self::is_repeat_component(component) {
+            return self.repeat_chain_has_disallowed_child(component, allowed);
+        }
+        let Expression::Identifier(identifier) = &component.callee else {
+            return false;
+        };
+        let name = identifier.name.as_str();
+        if name == "ContentSlot" {
+            return false;
+        }
+        self.component_metadata
+            .is_some_and(|metadata| metadata.is_builtin_component_name(name))
+            && !allowed.iter().any(|allowed_name| allowed_name == name)
+    }
+
+    fn repeat_chain_has_disallowed_child(
+        &self,
+        component: &ArkUIComponentExpression<'_>,
+        allowed: &[String],
+    ) -> bool {
+        component.chain_expressions.iter().any(|chain| {
+            let Expression::StaticMemberExpression(member) = &chain.callee else {
+                return false;
+            };
+            Self::repeat_callback_argument(member.property.name.as_str(), &chain.arguments)
+                .is_some_and(|argument| self.argument_has_disallowed_child(argument, allowed))
+        })
+    }
+
+    fn repeat_call_has_disallowed_child(
+        &self,
+        mut call: &oxc_ast::ast::CallExpression<'_>,
+        allowed: &[String],
+    ) -> bool {
+        while let Expression::StaticMemberExpression(member) = &call.callee {
+            if Self::repeat_callback_argument(member.property.name.as_str(), &call.arguments)
+                .is_some_and(|argument| self.argument_has_disallowed_child(argument, allowed))
+            {
+                return true;
+            }
+            let Expression::CallExpression(inner) = &member.object else {
+                break;
+            };
+            call = inner;
+        }
+        false
     }
 
     fn argument_has_disallowed_child(&self, argument: &Argument<'_>, allowed: &[String]) -> bool {
-        let Some(Expression::ArrowFunctionExpression(arrow)) = argument.as_expression() else {
+        let Some(arrow) = Self::unwrap_arrow_function(argument) else {
             return false;
         };
         if let ArrowFunctionBody::FunctionBody(body) = &arrow.body {
@@ -2160,6 +2282,20 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
             Expression::ArkUIComponentExpression(component) => {
                 self.component_expression_is_disallowed(component, allowed)
             }
+            Expression::CallExpression(call) => {
+                let Some((name, arguments, _)) = Self::custom_component_base_call(call) else {
+                    return false;
+                };
+                if name == "Repeat" {
+                    self.repeat_call_has_disallowed_child(call, allowed)
+                } else if matches!(name, "ForEach" | "LazyForEach") {
+                    arguments.get(1).is_some_and(|argument| {
+                        self.argument_has_disallowed_child(argument, allowed)
+                    })
+                } else {
+                    false
+                }
+            }
             Expression::ConditionalExpression(expression) => {
                 self.expression_has_disallowed_child(&expression.consequent, allowed)
                     || self.expression_has_disallowed_child(&expression.alternate, allowed)
@@ -2176,6 +2312,13 @@ impl<'statement, 'errors> Arkts11StructValidator<'statement, 'errors> {
             &component.callee,
             Expression::Identifier(identifier)
                 if matches!(identifier.name.as_str(), "ForEach" | "LazyForEach")
+        )
+    }
+
+    fn is_repeat_component(component: &ArkUIComponentExpression<'_>) -> bool {
+        matches!(
+            &component.callee,
+            Expression::Identifier(identifier) if identifier.name == "Repeat"
         )
     }
 
