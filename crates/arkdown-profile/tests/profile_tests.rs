@@ -2293,10 +2293,12 @@ fn test_custom_build_mode_module_json_and_loader_cache_isolation() {
         .process_module(&module_cfg, &json5)
         .expect("process_module for staging");
     assert_eq!(loader.build_mode, "staging");
+    let cache_path_slash = arkdown_path::ArtifactPathSerializer::path_to_slash_string(
+        std::path::Path::new(&loader.cache_path),
+    )
+    .expect("slash cache path");
     assert!(
-        loader
-            .cache_path
-            .replace('\\', "/")
+        cache_path_slash
             .trim_end_matches('/')
             .ends_with("/esmodule/staging"),
         "expected esmodule/staging cache path, got {}",

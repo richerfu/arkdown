@@ -95,12 +95,12 @@ fn read_har_entries(har_path: &Path) -> BTreeMap<String, String> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let relative = entry
-            .path()
-            .strip_prefix(extracted.path())
-            .expect("strip extract root")
-            .to_string_lossy()
-            .replace('\\', "/");
+        let relative = arkdown_path::ArtifactPathSerializer::rel_to_slash(
+            entry
+                .path()
+                .strip_prefix(extracted.path())
+                .expect("strip extract root"),
+        );
         if let Ok(content) = fs::read_to_string(entry.path()) {
             entries.insert(relative, content);
         }

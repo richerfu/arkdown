@@ -2076,11 +2076,10 @@ mod tests {
         .collect()
         .expect("non-debuggable custom mode collects debug symbols under symbol/release");
         let collected_map = release_like_out.source_map.expect("source map collected");
+        let collected_map_slash =
+            ArtifactPathSerializer::path_to_slash_string(&collected_map).expect("slash path");
         assert!(
-            collected_map
-                .to_string_lossy()
-                .replace('\\', "/")
-                .contains("/symbol/release/"),
+            collected_map_slash.contains("/symbol/release/"),
             "expected symbol/release subdir, got {}",
             collected_map.display()
         );
