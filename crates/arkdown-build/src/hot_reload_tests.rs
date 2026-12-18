@@ -446,3 +446,206 @@ fn watch_handoff_respects_sdk_owned_changed_list_switch() {
         b"sentinel"
     );
 }
+
+#[test]
+fn watch_handoff_ignores_vanished_created_temp_and_records_genuine_deletion() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_root = temp.path();
+    let module_root = project_root.join("entry");
+    let layout = ModuleBuildLayout::for_target_product(&module_root, "free", "default");
+    let source_root = layout.source().ets();
+    let index = source_root.join("pages").join("Index.ets");
+    let vanished_temp = source_root.join("pages").join(".!1234!Index.ets");
+    let deleted_helper = source_root.join("pages").join("Helper.ets");
+    write_file(&index, b"index");
+    let changed_file_list = project_root.join("ide").join("changed.json");
+    write_file(
+        &changed_file_list,
+        serde_json::to_vec(&json!({
+          "modifiedFiles": [Path::new("pages").join("Helper.ets").to_string_lossy()],
+          "removedFiles": []
+        }))
+        .expect("seed changed list"),
+    );
+    let patch_config = json!({
+      "mode": "hotReload",
+      "oldMapFilePath": project_root.join("old-map"),
+      "changedFileList": changed_file_list,
+      "patchAbcPath": project_root.join("patch")
+    });
+
+    // Vanished `Created` temp file must be dropped; only modified Index.ets remains.
+    HotReloadProcessor::new(&layout, project_root)
+        .write_watch_changed_file_list(
+            Some(&patch_config),
+            &[
+                WatchEvent::new(index.clone(), WatchEventKind::Modified),
+                WatchEvent::new(vanished_temp, WatchEventKind::Created),
+            ],
+        )
+        .expect("write atomic-save watch handoff");
+    let after_temp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&changed_file_list).expect("read changed list"))
+            .expect("parse changed list");
+    assert_eq!(
+        after_temp,
+        json!({
+          "modifiedFiles": [
+            Path::new("pages").join("Helper.ets").to_string_lossy(),
+            Path::new("pages").join("Index.ets").to_string_lossy()
+          ],
+          "removedFiles": []
+        })
+    );
+
+    // Genuine `Deleted` source file must be recorded in removedFiles and removed
+    // from modifiedFiles.
+    HotReloadProcessor::new(&layout, project_root)
+        .write_watch_changed_file_list(
+            Some(&patch_config),
+            &[
+                WatchEvent::new(index, WatchEventKind::Modified),
+                WatchEvent::new(deleted_helper, WatchEventKind::Deleted),
+            ],
+        )
+        .expect("write genuine delete watch handoff");
+    let after_delete: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&changed_file_list).expect("read changed list"))
+            .expect("parse changed list");
+    assert_eq!(
+        after_delete,
+        json!({
+          "modifiedFiles": [Path::new("pages").join("Index.ets").to_string_lossy()],
+          "removedFiles": [Path::new("pages").join("Helper.ets").to_string_lossy()]
+        })
+    );
+}
+
+#[test]
+fn initial_hot_reload_resets_stale_changed_file_list_unless_sdk_owned() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_root = temp.path();
+    let module_root = project_root.join("entry");
+    let layout = ModuleBuildLayout::for_target_product(&module_root, "free", "default");
+    let changed_file_list = project_root.join("ide").join("changed.json");
+    write_file(
+        &changed_file_list,
+        serde_json::to_vec(&json!({
+          "modifiedFiles": ["pages/Stale.ets"],
+          "removedFiles": ["pages/.!999!Stale.ets"]
+        }))
+        .expect("stale changed list"),
+    );
+
+    let patch_config = json!({
+      "mode": "hotReload",
+      "oldMapFilePath": project_root.join("old-map"),
+      "changedFileList": changed_file_list,
+      "patchAbcPath": project_root.join("patch")
+    });
+    HotReloadProcessor::new(&layout, project_root)
+        .initialize_watch_changed_file_list(Some(&patch_config))
+        .expect("initialize changed file list");
+    let reset: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&changed_file_list).expect("read reset list"))
+            .expect("parse reset list");
+    assert_eq!(reset, json!({ "modifiedFiles": [], "removedFiles": [] }));
+
+    write_file(&changed_file_list, b"sdk-owned");
+    let sdk_owned_config = json!({
+      "mode": "hotReload",
+      "oldMapFilePath": project_root.join("old-map"),
+      "changedFileList": changed_file_list,
+      "patchAbcPath": project_root.join("patch"),
+      "removeChangedFileListInSdk": "true"
+    });
+    HotReloadProcessor::new(&layout, project_root)
+        .initialize_watch_changed_file_list(Some(&sdk_owned_config))
+        .expect("skip sdk-owned init");
+    assert_eq!(
+        std::fs::read(&changed_file_list).expect("read sdk-owned list"),
+        b"sdk-owned"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn watch_handoff_and_importer_state_normalize_symlinked_roots() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let real_root = temp.path().join("real");
+    let alias_root = temp.path().join("alias");
+    let real_module = real_root.join("entry");
+    let real_index = real_module.join("src/main/ets/pages/Index.ets");
+    write_file(&real_index, b"index");
+    symlink(&real_root, &alias_root).expect("symlink project root");
+
+    let alias_module = alias_root.join("entry");
+    let layout = ModuleBuildLayout::for_target_product(&alias_module, "default", "default");
+    let changed_rel = "entry/build/default/config/changed.json";
+    let changed_abs = alias_root.join(changed_rel);
+    let patch_config = json!({
+      "mode": "hotReload",
+      "oldMapFilePath": "entry/build/default/config/maps",
+      "changedFileList": changed_rel,
+      "patchAbcPath": "entry/build/default/config/patch"
+    });
+
+    // Simulate macOS FSEvents delivering the canonical real path while the
+    // build layout was constructed from the symlinked project root.
+    let canonical_index = arkdown_path::AbsPath::canonicalize(&real_index)
+        .expect("canonical index")
+        .into_path_buf();
+    HotReloadProcessor::new(&layout, &alias_root)
+        .write_watch_changed_file_list(
+            Some(&patch_config),
+            &[WatchEvent::new(
+                canonical_index.clone(),
+                WatchEventKind::Modified,
+            )],
+        )
+        .expect("write watch handoff under symlinked root");
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&changed_abs).expect("read changed list"))
+            .expect("parse changed list");
+    assert_eq!(
+        written,
+        json!({
+          "modifiedFiles": ["pages/Index.ets"],
+          "removedFiles": []
+        })
+    );
+
+    // ReloadImporterStateWriter must match canonical compiledFileList entries
+    // against relative modifiedFiles resolved through the symlinked source root.
+    let entry_id = canonical_index.to_string_lossy().into_owned();
+    let entries = vec![entry_id.clone()];
+    let imports = rustc_hash::FxHashMap::from_iter([(entry_id, Vec::new())]);
+    ReloadImporterStateWriter::new(
+        &layout,
+        &layout.source().ets(),
+        Some(&patch_config),
+        &entries,
+        &imports,
+    )
+    .with_project_root(&alias_root)
+    .write(false)
+    .expect("write initial ets.json");
+
+    ReloadImporterStateWriter::new(
+        &layout,
+        &layout.source().ets(),
+        Some(&patch_config),
+        &entries,
+        &imports,
+    )
+    .with_project_root(&alias_root)
+    .write(true)
+    .expect("update reload ets.json");
+
+    let after_filter: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&changed_abs).expect("read filtered list"))
+            .expect("parse filtered list");
+    assert_eq!(after_filter["modifiedFiles"], json!(["pages/Index.ets"]));
+}

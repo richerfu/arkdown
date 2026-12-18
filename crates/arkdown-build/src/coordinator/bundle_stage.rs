@@ -427,6 +427,23 @@ impl BuildCoordinator {
                 continue;
             }
 
+            // Upstream `interop/main.js:704-708` initializes `changedFileList`
+            // on the initial hot-reload build, and `watchChangedFiles.beforeBuild`
+            // writes incremental watch changes before `etsChecker` (`buildStart`)
+            // and Rollup transforms run.
+            if hot_reload_task_plan.is_some() {
+                let hot_reload = HotReloadProcessor::new(&module_layout, project_root);
+                if let Some(invalidation) = args.watch_invalidation.as_ref() {
+                    hot_reload.write_watch_changed_file_list(
+                        loader_json.patch_config.as_ref(),
+                        &invalidation.raw_events,
+                    )?;
+                } else {
+                    hot_reload
+                        .initialize_watch_changed_file_list(loader_json.patch_config.as_ref())?;
+                }
+            }
+
             let type_facts = if session.arkts_language_version
                 == arkdown_core::ArktsLanguageVersion::V1_1
             {
@@ -530,18 +547,6 @@ impl BuildCoordinator {
             } else {
                 arkdown_ets_transform::ArktsTypeFactsSnapshot::default()
             };
-            // SDK `watchChangedFiles.beforeBuild` writes this handoff before the
-            // Rollup transform starts. Preserve the raw event kinds: Hvigor treats
-            // updates as modified and create/delete events as removed.
-            if hot_reload_task_plan.is_some() {
-                if let Some(invalidation) = args.watch_invalidation.as_ref() {
-                    HotReloadProcessor::new(&module_layout, project_root)
-                        .write_watch_changed_file_list(
-                            loader_json.patch_config.as_ref(),
-                            &invalidation.raw_events,
-                        )?;
-                }
-            }
 
             // Clean stale bundled .js files from previous builds.
             if output_dir.exists() {
@@ -1358,6 +1363,7 @@ impl BuildCoordinator {
                     &bundle_out.bundle_output.entry_module_ids,
                     &bundle_out.bundle_output.module_imports,
                 )
+                .with_project_root(project_root)
                 .write(
                     QuickFixTaskPlan::for_action(args.action).is_some()
                         || args.watch_invalidation.is_some(),

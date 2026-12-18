@@ -5,24 +5,30 @@
 //!
 //! 1. Determines which directories to watch based on the build mode
 //!    (full watch vs preview resources plus SuperVisual inputs).
-//! 2. Computes an importer map snapshot from the previous build's
-//!    `importer_map.json` files for M2 hot-reload delta gating.
+//! 2. Tracks the live in-memory compile/source graph from `BundleRuntime` and
+//!    `ProjectSemanticRuntime` plus content fingerprints for incremental delta
+//!    gating.
 //! 3. Classifies each change batch as **hot** (ETS/TS source only) or **cold**
 //!    (config/resource change) using `classify_watch_change`.
 //!    - Hot → skips resource + profile stages (bundle-only rebuild).
 //!    - Cold → full pipeline rebuild.
 //! 4. Calls `BuildService::execute` with the appropriate `skip_*` flags set.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use arkdown_core::ArkdownConfig;
 use arkdown_path::ArtifactPathSerializer;
 use arkdown_session::BuildSession;
-use arkdown_watcher::{SessionWatcher, WatchChangeKind, WatchInput, WatchInvalidationBatch};
+use arkdown_watcher::{
+    InvalidationReason, SessionWatcher, WatchChangeKind, WatchEvent, WatchEventKind,
+    WatchFingerprintTracker, WatchInput, WatchInvalidationBatch, WatchPathNormalizer,
+    WatchStopHandle,
+};
 
 use arkdown::plugins::factory::PackagePlugin;
 
@@ -243,8 +249,13 @@ impl WatchStage {
         let hot_reload_mode = input.hot_reload_mode;
 
         let watch_plan = WatchSessionPlan::from_session(&session, preview_mode, hot_reload_mode);
-        let fingerprint_baseline = watch_plan.input.fingerprint_baseline.clone();
+        let mut graph_tracker = WatchGraphTracker::new(
+            &bundle_runtime,
+            &semantic_runtime,
+            watch_plan.input.fingerprint_baseline.clone(),
+        );
         let watcher = SessionWatcher::new(watch_plan.input);
+        let _stop_guard = WatchStopGuard::new(watcher.stop_handle());
 
         tracing::info!("watching for changes");
         if preview_mode {
@@ -257,8 +268,7 @@ impl WatchStage {
 
         crate::service::BuildService::spawn_blocking(move || {
             let watch_result = watcher.watch(|events| {
-                let invalidation =
-                    WatchInvalidationBatch::from_watch_events(events, &fingerprint_baseline);
+                let invalidation = graph_tracker.filter_batch(events, preview_mode);
                 if invalidation.is_empty() {
                     return Ok(());
                 }
@@ -268,35 +278,7 @@ impl WatchStage {
                 } else {
                     invalidation.change_kind()
                 };
-
-                // M2: Hot-reload delta computation.
-                let changed_paths: Vec<WatchChangedPath> = changed
-                    .iter()
-                    .map(|path| WatchChangedPath::new(path, &project_root))
-                    .collect::<std::result::Result<Vec<_>, _>>()
-                    .map_err(|error| format!("serialize changed path failed: {error}"))?;
-
-                let importer_maps = WatchImporterMapInventory::load(&config_for_watch);
-                let mut affected_chunks: FxHashSet<String> = FxHashSet::default();
-                for changed_path in &changed_paths {
-                    for key in importer_maps.entries.keys() {
-                        if changed_path.matches_importer_key(key) {
-                            affected_chunks.insert(key.clone());
-                        }
-                    }
-                }
-
-                if !hot_reload_mode
-                    && matches!(change_kind, WatchChangeKind::Hot)
-                    && !importer_maps.entries.is_empty()
-                    && affected_chunks.is_empty()
-                {
-                    tracing::info!(
-                        changed_files = changed.len(),
-                        "changed files are not in module graph; skipping rebuild"
-                    );
-                    return Ok(());
-                }
+                let affected_graph_count = graph_tracker.affected_graph_count(&invalidation);
 
                 // M3: Preview mode — write changed resource list for IDE polling.
                 if preview_mode {
@@ -341,10 +323,10 @@ impl WatchStage {
                 tracing::info!(
                     changed_files = changed.len(),
                     mode = mode_label,
-                    affected_chunks = if affected_chunks.is_empty() {
+                    affected_chunks = if affected_graph_count == 0 {
                         "all".to_string()
                     } else {
-                        affected_chunks.len().to_string()
+                        affected_graph_count.to_string()
                     },
                     "watch rebuild started"
                 );
@@ -409,10 +391,16 @@ impl WatchStage {
                 };
                 let command =
                     BuildService::new(rebuild_args).with_package_plugins(package_plugins.clone());
-                if let Err(e) = rt.block_on(
+                match rt.block_on(
                     command.execute_with_runtimes(&mut bundle_runtime, &mut semantic_runtime),
                 ) {
-                    tracing::error!(error = %format!("{e:#}"), "watch rebuild failed");
+                    Ok(_) => {
+                        graph_tracker.on_rebuild_succeeded(&bundle_runtime, &semantic_runtime);
+                    }
+                    Err(e) => {
+                        graph_tracker.on_rebuild_failed(&mut bundle_runtime);
+                        tracing::error!(error = %format!("{e:#}"), "watch rebuild failed");
+                    }
                 }
                 Ok(())
             });
@@ -454,104 +442,144 @@ impl WatchSessionPlan {
         watch_dirs.sort();
         let mut watch_files = watch_files.into_iter().collect::<Vec<_>>();
         watch_files.sort();
+        let mut known_files = FxHashSet::default();
+        let mut fingerprint_baseline = HashMap::new();
+        for source in session.source_store.source_files() {
+            known_files.insert(source.path.clone());
+            if let Ok(hash) = u64::from_str_radix(&source.fingerprint.content_hash, 16) {
+                fingerprint_baseline.insert(source.path.clone(), hash);
+            }
+        }
+        for config_file in &watch_files {
+            known_files.insert(config_file.clone());
+        }
+        let mut known_files = known_files.into_iter().collect::<Vec<_>>();
+        known_files.sort();
         Self {
             input: WatchInput::new()
                 .with_dirs(watch_dirs)
-                .with_files(watch_files),
+                .with_files(watch_files)
+                .with_known_files(known_files)
+                .with_fingerprints(fingerprint_baseline)
+                .with_prune_unknown_deletions(hot_reload_mode),
         }
     }
 }
 
-struct WatchImporterMapInventory {
-    entries: FxHashMap<String, Vec<String>>,
+/// Owns the live in-memory compile/source graph and fingerprint tracker used
+/// to filter watcher invalidations across consecutive watch rebuilds.
+///
+/// Mirrors upstream Rollup's `Task.updateWatchedFiles` (`result.watchFiles`)
+/// combined with `ets_checker.ts::hotReloadSupportFiles`: events for source
+/// files outside the active compile graph (including split-batch atomic-save
+/// temporary files) are ignored without extra disk walks, while edits and
+/// genuine deletions of compiled sources are preserved.
+struct WatchGraphTracker {
+    compile_graph: FxHashSet<PathBuf>,
+    fingerprints: WatchFingerprintTracker,
+    last_rebuild_failed: bool,
 }
 
-impl WatchImporterMapInventory {
-    fn load(config: &ArkdownConfig) -> Self {
-        let entries = config
-            .modules
-            .iter()
-            .filter_map(|module| {
-                let path = ModuleBuildLayout::for_product(&module.src_path, &config.product.name)
-                    .importer_map_json();
-                std::fs::read_to_string(path).ok().and_then(|content| {
-                    serde_json::from_str::<FxHashMap<String, Vec<String>>>(&content).ok()
-                })
-            })
-            .flatten()
-            .collect();
-        Self { entries }
-    }
-}
-
-struct WatchChangedPath {
-    candidates: FxHashSet<String>,
-}
-
-impl WatchChangedPath {
-    fn new(path: &Path, project_root: &Path) -> std::result::Result<Self, String> {
-        let mut changed_path = Self {
-            candidates: FxHashSet::default(),
+impl WatchGraphTracker {
+    fn new(
+        bundle_runtime: &BundleRuntime,
+        semantic_runtime: &ProjectSemanticRuntime,
+        fingerprint_baseline: HashMap<PathBuf, u64>,
+    ) -> Self {
+        let mut tracker = Self {
+            compile_graph: FxHashSet::default(),
+            fingerprints: WatchFingerprintTracker::from_baseline(fingerprint_baseline),
+            last_rebuild_failed: false,
         };
-        changed_path.insert_path(path)?;
-        if let Ok(relative) = ArtifactPathSerializer::source_file_key(project_root, path) {
-            changed_path.insert_slash_path(relative.into_string());
-        }
-        Ok(changed_path)
+        tracker.refresh_compile_graph(bundle_runtime, semantic_runtime);
+        tracker
     }
 
-    fn matches_importer_key(&self, key: &str) -> bool {
-        let importer_key = WatchImporterKey::new(key);
-        self.candidates
+    fn filter_batch(
+        &mut self,
+        events: &[WatchEvent],
+        preview_mode: bool,
+    ) -> WatchInvalidationBatch {
+        let mut batch =
+            WatchInvalidationBatch::from_watch_events_with_tracker(events, &mut self.fingerprints);
+        if preview_mode || self.compile_graph.is_empty() {
+            return batch;
+        }
+        let compile_graph = &self.compile_graph;
+        let last_rebuild_failed = self.last_rebuild_failed;
+        batch.retain_events(|raw, event| {
+            if !matches!(event.reason, InvalidationReason::SourceFileChanged { .. }) {
+                return true;
+            }
+            if raw.path.extension().and_then(|ext| ext.to_str()) == Some("visual") {
+                return true;
+            }
+            let normalized = WatchPathNormalizer::normalize(&raw.path);
+            if compile_graph.contains(&normalized) {
+                return true;
+            }
+            // When the previous rebuild failed (e.g. a compiled source imported
+            // a missing file), allow existing created/modified source files to
+            // trigger a recovery rebuild.
+            last_rebuild_failed
+                && !matches!(raw.kind, WatchEventKind::Deleted)
+                && normalized.is_file()
+        });
+        batch
+    }
+
+    fn affected_graph_count(&self, batch: &WatchInvalidationBatch) -> usize {
+        batch
+            .changed_files
             .iter()
-            .any(|candidate| importer_key.matches_candidate(candidate))
+            .filter(|path| {
+                let normalized = WatchPathNormalizer::normalize(path);
+                self.compile_graph.contains(&normalized)
+            })
+            .count()
     }
 
-    fn insert_path(&mut self, path: &Path) -> std::result::Result<(), String> {
-        let slash_path = ArtifactPathSerializer::path_to_slash_string(path)
-            .map_err(|error| error.to_string())?;
-        self.insert_slash_path(slash_path);
-        Ok(())
+    fn on_rebuild_succeeded(
+        &mut self,
+        bundle_runtime: &BundleRuntime,
+        semantic_runtime: &ProjectSemanticRuntime,
+    ) {
+        self.last_rebuild_failed = false;
+        self.refresh_compile_graph(bundle_runtime, semantic_runtime);
     }
 
-    fn insert_slash_path(&mut self, slash_path: String) {
-        if slash_path.is_empty() {
-            return;
+    fn on_rebuild_failed(&mut self, bundle_runtime: &mut BundleRuntime) {
+        self.last_rebuild_failed = true;
+        bundle_runtime.mark_needs_full_scan();
+    }
+
+    fn refresh_compile_graph(
+        &mut self,
+        bundle_runtime: &BundleRuntime,
+        semantic_runtime: &ProjectSemanticRuntime,
+    ) {
+        let mut graph = bundle_runtime.active_module_paths();
+        graph.extend(semantic_runtime.checked_source_paths());
+        if !graph.is_empty() {
+            self.compile_graph = graph;
         }
-        if let Some(extensionless) = WatchImporterKey::new(&slash_path).extensionless_path() {
-            self.candidates.insert(extensionless);
-        }
-        self.candidates.insert(slash_path);
     }
 }
 
-struct WatchImporterKey<'a> {
-    key: &'a str,
+/// Signals [`SessionWatcher`] to exit if the enclosing `WatchStage::run`
+/// future is cancelled or dropped before the blocking watch thread returns.
+struct WatchStopGuard {
+    handle: WatchStopHandle,
 }
 
-impl<'a> WatchImporterKey<'a> {
-    fn new(key: &'a str) -> Self {
-        Self { key }
+impl WatchStopGuard {
+    fn new(handle: WatchStopHandle) -> Self {
+        Self { handle }
     }
+}
 
-    fn matches_candidate(&self, candidate: &str) -> bool {
-        if self.key.is_empty() || candidate.is_empty() {
-            return false;
-        }
-        if self.key == candidate {
-            return true;
-        }
-        let key_path = Path::new(self.key);
-        let candidate_path = Path::new(candidate);
-        key_path.ends_with(candidate_path) || candidate_path.ends_with(key_path)
-    }
-
-    fn extensionless_path(&self) -> Option<String> {
-        let path = Path::new(self.key);
-        path.extension()?;
-        let file_stem = path.file_stem()?;
-        let mut extensionless = path.to_path_buf();
-        extensionless.set_file_name(file_stem);
-        Some(ArtifactPathSerializer::rel_to_slash(&extensionless))
+impl Drop for WatchStopGuard {
+    fn drop(&mut self) {
+        self.handle.stop();
     }
 }

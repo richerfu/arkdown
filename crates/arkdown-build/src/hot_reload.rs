@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 
 use arkdown_abc::bytecode::{Ts2abcReloadMode, Ts2abcReloadPlan};
 use arkdown_core::HvigorModuleSourceFile;
-use arkdown_path::lexical_normalize;
+use arkdown_path::{lexical_normalize, AbsPath};
 use arkdown_watcher::{WatchEvent, WatchEventKind};
 use indexmap::IndexSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -150,6 +150,7 @@ pub struct HotReloadProcessor<'a> {
 pub struct ReloadImporterStateWriter<'a> {
     layout: &'a ModuleBuildLayout<'a>,
     source_root: &'a Path,
+    project_root: Option<&'a Path>,
     patch_config: Option<&'a serde_json::Value>,
     entry_module_ids: &'a [String],
     module_imports: &'a FxHashMap<String, Vec<String>>,
@@ -166,10 +167,16 @@ impl<'a> ReloadImporterStateWriter<'a> {
         Self {
             layout,
             source_root,
+            project_root: None,
             patch_config,
             entry_module_ids,
             module_imports,
         }
+    }
+
+    pub fn with_project_root(mut self, project_root: &'a Path) -> Self {
+        self.project_root = Some(project_root);
+        self
     }
 
     pub fn write(&self, is_reload: bool) -> HotReloadResult<()> {
@@ -225,18 +232,27 @@ impl<'a> ReloadImporterStateWriter<'a> {
             .unwrap_or_default();
         let compiled = compiled_file_list
             .iter()
-            .map(String::as_str)
+            .map(|path| Self::normalize_module_path(path))
             .collect::<FxHashSet<_>>();
+        let normalized_imports = self
+            .module_imports
+            .iter()
+            .map(|(importer, imports)| {
+                (
+                    Self::normalize_module_path(importer),
+                    imports
+                        .iter()
+                        .map(|imported| Self::normalize_module_path(imported))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<FxHashMap<_, _>>();
         let modified = self.filter_modified_files(config, &compiled)?;
         let is_import_new_file = modified.iter().any(|relative| {
             let absolute = self.resolve_source_path(relative);
-            self.module_imports
-                .get(absolute.as_str())
-                .is_some_and(|imports| {
-                    imports
-                        .iter()
-                        .any(|imported| !compiled.contains(imported.as_str()))
-                })
+            normalized_imports
+                .get(&absolute)
+                .is_some_and(|imports| imports.iter().any(|imported| !compiled.contains(imported)))
         });
         state_object.insert(
             "isImportNewFile".to_string(),
@@ -266,13 +282,22 @@ impl<'a> ReloadImporterStateWriter<'a> {
     fn filter_modified_files(
         &self,
         config: &serde_json::Map<String, serde_json::Value>,
-        compiled: &FxHashSet<&str>,
+        compiled: &FxHashSet<PathBuf>,
     ) -> HotReloadResult<Vec<String>> {
         let Some(changed_file_list) = config
             .get("changedFileList")
             .and_then(serde_json::Value::as_str)
             .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
+            .map(|raw| {
+                let path = PathBuf::from(raw);
+                if path.is_absolute() {
+                    lexical_normalize(&path)
+                } else if let Some(project_root) = self.project_root {
+                    lexical_normalize(&project_root.join(path))
+                } else {
+                    path
+                }
+            })
         else {
             return Ok(Vec::new());
         };
@@ -300,7 +325,7 @@ impl<'a> ReloadImporterStateWriter<'a> {
             .unwrap_or_default();
         let retained = modified
             .iter()
-            .filter(|relative| compiled.contains(self.resolve_source_path(relative).as_str()))
+            .filter(|relative| compiled.contains(&self.resolve_source_path(relative)))
             .cloned()
             .collect::<Vec<_>>();
         if retained.len() != modified.len() {
@@ -319,14 +344,21 @@ impl<'a> ReloadImporterStateWriter<'a> {
         Ok(retained)
     }
 
-    fn resolve_source_path(&self, path: &str) -> String {
+    fn resolve_source_path(&self, path: &str) -> PathBuf {
         let path = Path::new(path);
         let resolved = if path.is_absolute() {
             path.to_path_buf()
         } else {
             self.source_root.join(path)
         };
-        lexical_normalize(&resolved).to_string_lossy().into_owned()
+        AbsPath::canonicalize_or_existing_ancestor(&resolved)
+    }
+
+    fn normalize_module_path(path: &str) -> PathBuf {
+        if path.starts_with('\0') {
+            return PathBuf::from(path);
+        }
+        AbsPath::canonicalize_or_existing_ancestor(Path::new(path))
     }
 
     fn read_json(&self, path: &Path) -> HotReloadResult<serde_json::Value> {
@@ -448,6 +480,44 @@ impl<'a> HotReloadProcessor<'a> {
         }))
     }
 
+    /// Initialize `changedFileList` to an empty v1 payload on the first
+    /// hot-reload build, matching upstream `developtools_ace_ets2bundle`
+    /// `compiler/src/interop/main.js:704-708`.
+    pub fn initialize_watch_changed_file_list(
+        &self,
+        patch_config: Option<&serde_json::Value>,
+    ) -> HotReloadResult<()> {
+        let config = self.parse_patch_config(patch_config)?;
+        if patch_config
+            .and_then(|config| config.get("removeChangedFileListInSdk"))
+            .and_then(serde_json::Value::as_str)
+            == Some("true")
+        {
+            return Ok(());
+        }
+        let Some(changed_file_list) = config.changed_file_list else {
+            return Ok(());
+        };
+        if let Some(parent) = changed_file_list.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| HotReloadError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let bytes = serde_json::to_vec(&serde_json::json!({
+          "modifiedFiles": [],
+          "removedFiles": [],
+        }))
+        .map_err(|source| HotReloadError::Json {
+            path: changed_file_list.clone(),
+            source,
+        })?;
+        std::fs::write(&changed_file_list, bytes).map_err(|source| HotReloadError::Io {
+            path: changed_file_list,
+            source,
+        })
+    }
+
     /// Materialize the same v1 changed-file handoff produced by the SDK
     /// `watchChangedFiles.beforeBuild` plugin. The plugin accumulates modified
     /// files for the lifetime of the watch worker and records paths relative to
@@ -494,30 +564,33 @@ impl<'a> HotReloadProcessor<'a> {
                 );
             }
         }
-        let source_root = self.layout.source().ets();
+        let source_root = self.canonical_or_lexical(&self.layout.source().ets());
         // `rollup-plugin-watch-change.js::watchChangeFiles` resets each cache
         // array while `projectConfig.hotReload` is true. Consequently only the
         // last update and the last create/delete event reach `beforeBuild`.
+        // Drop `Created` events whose path already vanished on disk so a
+        // short-lived temp file cannot leak into `removedFiles`.
         let modified = events
             .iter()
             .rev()
-            .find(|event| matches!(event.kind, WatchEventKind::Modified));
-        let removed = events.iter().rev().find(|event| {
-            matches!(
-                event.kind,
-                WatchEventKind::Created | WatchEventKind::Deleted
-            )
+            .find(|event| matches!(event.kind, WatchEventKind::Modified) && event.path.is_file());
+        let removed = events.iter().rev().find(|event| match event.kind {
+            WatchEventKind::Deleted => true,
+            WatchEventKind::Created => event.path.is_file(),
+            WatchEventKind::Modified => false,
         });
-        if let Some(event) = modified.filter(|event| event.path.is_file()) {
+        if let Some(event) = modified {
+            let normalized = self.canonical_or_lexical(&event.path);
             modified_files.insert(
-                Self::relative_path(&source_root, &event.path)
+                Self::relative_path(&source_root, &normalized)
                     .to_string_lossy()
                     .into_owned(),
             );
         }
         let removed_files = removed
             .map(|event| {
-                Self::relative_path(&source_root, &event.path)
+                let normalized = self.canonical_or_lexical(&event.path);
+                Self::relative_path(&source_root, &normalized)
                     .to_string_lossy()
                     .into_owned()
             })
@@ -771,7 +844,7 @@ impl<'a> HotReloadProcessor<'a> {
     }
 
     fn canonical_or_lexical(&self, path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| lexical_normalize(path))
+        AbsPath::canonicalize_or_existing_ancestor(path)
     }
 
     /// Platform-native lexical equivalent of Node's `path.relative`.

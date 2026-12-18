@@ -723,6 +723,24 @@ impl BundleRuntime {
         Ok(())
     }
 
+    /// Return the union of canonicalized active module paths across all live
+    /// Rolldown graph sessions held by this runtime.
+    pub(crate) fn active_module_paths(&self) -> FxHashSet<PathBuf> {
+        let mut paths = FxHashSet::default();
+        for bundler in self.bundlers.values() {
+            paths.extend(bundler.active_module_paths());
+        }
+        paths
+    }
+
+    /// Force the next incremental bundle across retained graph sessions to run
+    /// a full scan (used when a preceding stage failed before bundling).
+    pub(crate) fn mark_needs_full_scan(&mut self) {
+        for bundler in self.bundlers.values_mut() {
+            bundler.mark_needs_full_scan();
+        }
+    }
+
     pub async fn close(&mut self) -> Result<(), BundleStageError> {
         let mut bundlers = std::mem::take(&mut self.bundlers)
             .into_iter()

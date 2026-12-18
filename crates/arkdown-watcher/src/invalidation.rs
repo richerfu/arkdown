@@ -9,8 +9,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use arkdown_path::classify::is_inside_oh_modules;
+use rustc_hash::FxHashMap;
 
-use crate::watcher::WatchEvent;
+use crate::coalesce::WatchPathNormalizer;
+use crate::watcher::{WatchEvent, WatchEventKind};
 
 // ---------------------------------------------------------------------------
 // AffectedStage
@@ -195,6 +197,50 @@ pub struct WatchInvalidationBatch {
     pub changed_files: Vec<PathBuf>,
 }
 
+/// Tracks per-file content fingerprints across watch rebuild cycles.
+///
+/// Updates stored fingerprints in place on each observed create/modify so
+/// content-identical saves are suppressed while edits that revert a file back
+/// to an earlier revision still trigger a rebuild.
+#[derive(Debug, Default, Clone)]
+pub struct WatchFingerprintTracker {
+    fingerprints: FxHashMap<PathBuf, u64>,
+}
+
+impl WatchFingerprintTracker {
+    /// Seed the tracker from startup fingerprints (normalizing keys to match
+    /// coalesced watcher paths).
+    pub fn from_baseline(baseline: HashMap<PathBuf, u64>) -> Self {
+        let mut fingerprints =
+            FxHashMap::with_capacity_and_hasher(baseline.len(), rustc_hash::FxBuildHasher);
+        for (path, hash) in baseline {
+            fingerprints.insert(WatchPathNormalizer::normalize(&path), hash);
+        }
+        Self { fingerprints }
+    }
+
+    /// Return `true` if `event` represents an observable change against the
+    /// tracked content fingerprint, updating or removing the baseline entry
+    /// with a single file read.
+    pub fn accept_and_update(&mut self, event: &WatchEvent) -> bool {
+        let normalized = WatchPathNormalizer::normalize(&event.path);
+        if matches!(event.kind, WatchEventKind::Deleted) {
+            self.fingerprints.remove(&normalized);
+            return true;
+        }
+        let Ok(current) = compute_file_fingerprint(&normalized) else {
+            return true;
+        };
+        if self.fingerprints.get(&normalized).is_some_and(|&baseline| {
+            !InvalidationEvent::match_fingerprint(&normalized, current, baseline)
+        }) {
+            return false;
+        }
+        self.fingerprints.insert(normalized, current);
+        true
+    }
+}
+
 impl WatchInvalidationBatch {
     /// Classify a debounced watcher batch and discard non-actionable events.
     pub fn from_watch_events(
@@ -218,6 +264,53 @@ impl WatchInvalidationBatch {
             raw_events,
             changed_files: changed_files.into_iter().collect(),
         }
+    }
+
+    /// Classify a debounced watcher batch using a live [`WatchFingerprintTracker`]
+    /// so each modified source file is hashed once and its baseline stays
+    /// current across consecutive rebuilds.
+    pub fn from_watch_events_with_tracker(
+        events: &[WatchEvent],
+        tracker: &mut WatchFingerprintTracker,
+    ) -> Self {
+        let mut invalidations = Vec::new();
+        let mut raw_events = Vec::new();
+        let mut changed_files = BTreeSet::new();
+        for event in events {
+            if let Some(invalidation) =
+                InvalidationEvent::from_watch_event_with_tracker(event, tracker)
+            {
+                changed_files.insert(event.path.clone());
+                raw_events.push(event.clone());
+                invalidations.push(invalidation);
+            }
+        }
+        Self {
+            events: invalidations,
+            raw_events,
+            changed_files: changed_files.into_iter().collect(),
+        }
+    }
+
+    /// Retain only events matching `predicate`, keeping `events`, `raw_events`,
+    /// and the deterministically sorted `changed_files` vector in lockstep.
+    pub fn retain_events<F>(&mut self, mut predicate: F)
+    where
+        F: FnMut(&WatchEvent, &InvalidationEvent) -> bool,
+    {
+        let mut kept_events = Vec::with_capacity(self.events.len());
+        let mut kept_raw = Vec::with_capacity(self.raw_events.len());
+        let mut changed_files = BTreeSet::new();
+        for (raw, invalidation) in self.raw_events.drain(..).zip(self.events.drain(..)) {
+            if predicate(&raw, &invalidation) {
+                changed_files.insert(raw.path.clone());
+                kept_raw.push(raw);
+                kept_events.push(invalidation);
+            }
+        }
+        self.events = kept_events;
+        self.raw_events = kept_raw;
+        self.changed_files = changed_files.into_iter().collect();
     }
 
     /// Return whether the batch contains no actionable changes.
@@ -253,9 +346,55 @@ impl InvalidationEvent {
         path: &Path,
         fingerprint_baseline: &HashMap<PathBuf, u64>,
     ) -> Option<Self> {
+        let invalidation = Self::classify_path(path)?;
+        if matches!(
+            invalidation.reason,
+            InvalidationReason::SourceFileChanged { .. }
+        ) {
+            // Check fingerprint to avoid spurious rebuilds from content-identical writes.
+            if let Some(&baseline) = fingerprint_baseline.get(path) {
+                if let Ok(current) = compute_file_fingerprint(path) {
+                    if !Self::match_fingerprint(path, current, baseline) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(invalidation)
+    }
+
+    /// Construct an `InvalidationEvent` directly from a `WatchEvent`.
+    ///
+    /// Deletions bypass content-fingerprint suppression because the file no
+    /// longer exists on disk.
+    pub fn from_watch_event(
+        event: &WatchEvent,
+        fingerprint_baseline: &HashMap<PathBuf, u64>,
+    ) -> Option<Self> {
+        if matches!(event.kind, WatchEventKind::Deleted) {
+            return Self::classify_path(&event.path);
+        }
+        Self::from_file_event(&event.path, fingerprint_baseline)
+    }
+
+    fn from_watch_event_with_tracker(
+        event: &WatchEvent,
+        tracker: &mut WatchFingerprintTracker,
+    ) -> Option<Self> {
+        let invalidation = Self::classify_path(&event.path)?;
+        if matches!(
+            invalidation.reason,
+            InvalidationReason::SourceFileChanged { .. }
+        ) && !tracker.accept_and_update(event)
+        {
+            return None;
+        }
+        Some(invalidation)
+    }
+
+    fn classify_path(path: &Path) -> Option<Self> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
-        // Classify by path pattern first, then by extension.
         if is_resource_path(path) {
             return Some(InvalidationEvent {
                 reason: InvalidationReason::ResourceChanged {
@@ -299,14 +438,6 @@ impl InvalidationEvent {
         }
 
         if is_source_ext(ext) {
-            // Check fingerprint to avoid spurious rebuilds from content-identical writes.
-            if let Some(&baseline) = fingerprint_baseline.get(path) {
-                if let Ok(current) = compute_file_fingerprint(path) {
-                    if !Self::match_fingerprint(path, current, baseline) {
-                        return None;
-                    }
-                }
-            }
             return Some(InvalidationEvent {
                 reason: InvalidationReason::SourceFileChanged {
                     path: path.to_path_buf(),
@@ -321,16 +452,6 @@ impl InvalidationEvent {
         }
 
         None
-    }
-
-    /// Construct an `InvalidationEvent` directly from a `WatchEvent`.
-    ///
-    /// Convenience wrapper around `from_file_event`.
-    pub fn from_watch_event(
-        event: &WatchEvent,
-        fingerprint_baseline: &HashMap<PathBuf, u64>,
-    ) -> Option<Self> {
-        Self::from_file_event(&event.path, fingerprint_baseline)
     }
 
     /// Return `true` if the file fingerprint has actually changed.
