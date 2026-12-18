@@ -148,6 +148,12 @@ fn hap_request(project: &Path, mode: &str) -> BuildRequest {
     }
 }
 
+fn read_normalized_text(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+        .replace("\r\n", "\n")
+}
+
 fn is_sdk_missing(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains("OpenHarmony SDK not found")
 }
@@ -159,7 +165,7 @@ async fn minimal_har_custom_staging_mode_without_build_option_defaults_to_debug(
 
     // Exact issue #33 scenario: rename `release` in `app.buildModeSet` to `staging`.
     let profile_path = temp.path().join("build-profile.json5");
-    let profile = fs::read_to_string(&profile_path).expect("read minimal-har build-profile.json5");
+    let profile = read_normalized_text(&profile_path);
     assert!(profile.contains(r#"name: "release""#));
     fs::write(
         &profile_path,
@@ -201,7 +207,7 @@ async fn minimal_har_custom_staging_mode_merges_options_and_switches_cleanly_wit
     copy_fixture(&repo_root().join("tests/fixtures/minimal-har"), temp.path());
 
     let profile_path = temp.path().join("build-profile.json5");
-    let profile = fs::read_to_string(&profile_path).expect("read minimal-har build-profile.json5");
+    let profile = read_normalized_text(&profile_path);
     let staging_profile = profile.replace(
         r#"      {
         name: "release"
@@ -300,7 +306,7 @@ async fn minimal_hap_custom_staging_mode_isolates_compile_and_transform_caches()
     .expect("strip unrelated devDependencies");
 
     let profile_path = temp.path().join("build-profile.json5");
-    let profile = fs::read_to_string(&profile_path).expect("read minimal-hap build-profile.json5");
+    let profile = read_normalized_text(&profile_path);
     let updated = profile.replace(
         r#"        name: "release""#,
         r#"        name: "staging",
@@ -414,7 +420,7 @@ async fn undeclared_build_mode_fails_with_available_mode_list() {
     let temp = tempfile::tempdir().expect("tempdir");
     copy_fixture(&repo_root().join("tests/fixtures/minimal-har"), temp.path());
     let profile_path = temp.path().join("build-profile.json5");
-    let profile = fs::read_to_string(&profile_path).expect("read minimal-har build-profile.json5");
+    let profile = read_normalized_text(&profile_path);
     fs::write(
         &profile_path,
         profile.replace(r#"name: "release""#, r#"name: "staging""#),

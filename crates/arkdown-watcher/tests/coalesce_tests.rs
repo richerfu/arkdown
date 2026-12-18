@@ -10,6 +10,19 @@ use notify::event::{
 };
 use notify::{Event, EventKind};
 
+fn page_path(file_name: &str) -> PathBuf {
+    let path = std::env::temp_dir()
+        .join("arkdown-coalesce-tests")
+        .join("project")
+        .join("entry")
+        .join("src")
+        .join("main")
+        .join("ets")
+        .join("pages")
+        .join(file_name);
+    WatchPathNormalizer::normalize(&path)
+}
+
 fn notify_event(kind: EventKind, paths: Vec<PathBuf>) -> Event {
     let mut event = Event::new(kind);
     for path in paths {
@@ -20,8 +33,8 @@ fn notify_event(kind: EventKind, paths: Vec<PathBuf>) -> Event {
 
 #[test]
 fn macos_fsevents_atomic_replace_coalesces_to_single_target_modification() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/.!1234!Index.ets");
+    let target = page_path("Index.ets");
+    let temp = page_path(".!1234!Index.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -59,8 +72,8 @@ fn macos_fsevents_atomic_replace_coalesces_to_single_target_modification() {
 
 #[test]
 fn macos_fsevents_atomic_replace_without_temp_create_still_drops_vanished_temp() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/.!1234!Index.ets");
+    let target = page_path("Index.ets");
+    let temp = page_path(".!1234!Index.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -91,8 +104,8 @@ fn macos_fsevents_atomic_replace_without_temp_create_still_drops_vanished_temp()
 
 #[test]
 fn linux_inotify_atomic_replace_coalesces_to_single_target_modification() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/.!1234!Index.ets");
+    let target = page_path("Index.ets");
+    let temp = page_path(".!1234!Index.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -137,8 +150,8 @@ fn linux_inotify_atomic_replace_coalesces_to_single_target_modification() {
 
 #[test]
 fn windows_rdcw_atomic_replace_coalesces_to_single_target_modification() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/.!1234!Index.ets");
+    let target = page_path("Index.ets");
+    let temp = page_path(".!1234!Index.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -177,8 +190,8 @@ fn windows_rdcw_atomic_replace_coalesces_to_single_target_modification() {
 
 #[test]
 fn non_ets_temp_file_renamed_onto_existing_ets_emits_only_modified_target() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets___jb_tmp___");
+    let target = page_path("Index.ets");
+    let temp = page_path("Index.ets___jb_tmp___");
     let input = WatchInput::new().with_extensions(vec!["ets".to_string()]);
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -198,7 +211,7 @@ fn non_ets_temp_file_renamed_onto_existing_ets_emits_only_modified_target() {
 
 #[test]
 fn same_batch_ephemeral_create_and_remove_cancels_completely() {
-    let temp = PathBuf::from("/project/entry/src/main/ets/pages/.4913.ets");
+    let temp = page_path(".4913.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new();
 
@@ -216,7 +229,7 @@ fn same_batch_ephemeral_create_and_remove_cancels_completely() {
 
 #[test]
 fn genuine_deletion_of_known_source_emits_deleted_across_backends() {
-    let helper = PathBuf::from("/project/entry/src/main/ets/pages/Helper.ets");
+    let helper = page_path("Helper.ets");
     let input = WatchInput::new();
 
     for kind in [
@@ -235,8 +248,8 @@ fn genuine_deletion_of_known_source_emits_deleted_across_backends() {
 
 #[test]
 fn genuine_rename_of_known_source_emits_deleted_old_and_created_new() {
-    let old = PathBuf::from("/project/entry/src/main/ets/pages/Old.ets");
-    let new = PathBuf::from("/project/entry/src/main/ets/pages/New.ets");
+    let old = page_path("Old.ets");
+    let new = page_path("New.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([old.clone()]);
 
@@ -258,8 +271,8 @@ fn genuine_rename_of_known_source_emits_deleted_old_and_created_new() {
 
 #[test]
 fn metadata_access_and_folder_events_are_ignored() {
-    let target = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let folder = PathBuf::from("/project/entry/src/main/ets/pages/nested.ets");
+    let target = page_path("Index.ets");
+    let folder = page_path("nested.ets");
     let input = WatchInput::new();
     let mut coalescer = WatchEventCoalescer::new().with_known_files([target.clone()]);
 
@@ -333,8 +346,8 @@ fn fingerprint_tracker_suppresses_identical_writes_tracks_reverts_and_allows_del
 
 #[test]
 fn invalidation_batch_retain_events_keeps_all_views_in_lockstep() {
-    let keep = PathBuf::from("/project/entry/src/main/ets/pages/Index.ets");
-    let drop = PathBuf::from("/project/entry/src/main/ets/pages/.!1234!Index.ets");
+    let keep = page_path("Index.ets");
+    let drop = page_path(".!1234!Index.ets");
     let mut batch = WatchInvalidationBatch::from_watch_events(
         &[
             WatchEvent::new(drop, WatchEventKind::Created),
