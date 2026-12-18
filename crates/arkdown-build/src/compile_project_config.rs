@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use arkdown_config::build_profile::parse_api_version;
-use arkdown_core::{ArkdownConfig, BuildMode, BuildOption, ModuleConfig, OhosModuleType};
+use arkdown_core::{ArkdownConfig, BuildOption, ModuleConfig, OhosModuleType};
 use arkdown_path::{lexical_normalize, ArtifactPathSerializer};
 use arkdown_profile::LoaderJson;
 use arkdown_resolver::PackageResolutionPlan;
@@ -370,12 +370,11 @@ impl<'a> CompileProjectConfigBuilder<'a> {
             .loader_json
             .map(|loader| loader.package_manager_type.clone())
             .unwrap_or_else(|| "ohpm".to_string());
-        let build_mode = match self.input.config.build_mode {
-            BuildMode::Debug => "Debug",
-            BuildMode::Release => "Release",
-            BuildMode::Test => "Test",
-        }
-        .to_string();
+        let is_debug = self
+            .input
+            .module_build_option
+            .is_debuggable_for(&self.input.config.build_mode);
+        let build_mode = if is_debug { "Debug" } else { "Release" }.to_string();
         let project_path = self.input.paths.ace_module_root.clone();
         let module_root = self.input.module_context.module.root.clone();
         let resource_table_hash = self.input.session.fingerprints.resources.to_hex();
@@ -420,7 +419,7 @@ impl<'a> CompileProjectConfigBuilder<'a> {
         extras.insert(
             "branchElimination".to_string(),
             Value::Bool(
-                self.input.config.build_mode.is_release()
+                !is_debug
                     && ark_options
                         .and_then(|options| options.branch_elimination)
                         .unwrap_or(false),

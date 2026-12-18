@@ -370,8 +370,11 @@ pub struct BundlePlan {
     pub loader_resource: LoaderResourceJoin,
     /// Plugin name set (for parity tracking).
     pub plugins: BundlePluginSet,
-    /// Build mode (affects source maps, optimization, tree-shaking).
+    /// Build mode name (declared in `app.buildModeSet` or built-in).
     pub build_mode: BuildMode,
+    /// Effective debuggability (`TargetTaskService.isDebug()`) driving source
+    /// maps, optimization, and tree-shaking.
+    pub debuggable: bool,
     /// Explicit ArkTS compiler language for every ArkTS transform in this plan.
     pub arkts_language_version: ArktsLanguageVersion,
     /// Target API version (from `compatibleSdkVersion`).
@@ -460,19 +463,18 @@ impl BundlePlan {
         &self.loader_resource
     }
 
-    /// Return `true` if this is a debug build.
+    /// Return `true` if this is a debug build (`TargetTaskService.isDebug()`).
     pub fn is_debug(&self) -> bool {
-        self.build_mode.is_debuggable()
+        self.debuggable
     }
 
     /// Return the effective Rollup/Rolldown tree-shaking switch.
     ///
     /// Hvigor 6.24.3 `hvigor-arkts-compose/src/arkts-pack.ts#generateConfig`
-    /// enables tree shaking exactly for release builds. Arkdown's project
-    /// config may explicitly override that default for compatibility tooling.
+    /// enables tree shaking for non-debuggable (release-like) builds. Arkdown's
+    /// project config may explicitly override that default for compatibility tooling.
     pub fn treeshake_enabled(&self) -> bool {
-        self.treeshake_override
-            .unwrap_or(self.build_mode.is_release())
+        self.treeshake_override.unwrap_or(!self.debuggable)
     }
 }
 
@@ -518,6 +520,7 @@ mod tests {
             },
             plugins: BundlePluginSet::default(),
             build_mode: BuildMode::Debug,
+            debuggable: true,
             arkts_language_version: ArktsLanguageVersion::default(),
             target_api_version: 12,
             compatible_sdk_version: "12".to_string(),
@@ -546,12 +549,14 @@ mod tests {
         assert!(!plan.treeshake_enabled());
 
         plan.build_mode = BuildMode::Release;
+        plan.debuggable = false;
         assert!(plan.treeshake_enabled());
 
         plan.treeshake_override = Some(false);
         assert!(!plan.treeshake_enabled());
 
         plan.build_mode = BuildMode::Debug;
+        plan.debuggable = true;
         plan.treeshake_override = Some(true);
         assert!(plan.treeshake_enabled());
     }

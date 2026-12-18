@@ -340,6 +340,10 @@ export interface BuildConfig {
   logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'silent'
   project?: string
   target?: string
+  /**
+   * Build mode name: `debug`, `release`, `test`, or any custom mode declared
+   * in project `build-profile.json5` `app.buildModeSet`.
+   */
   mode?: string
   /** Product action. Omitted performs a complete assemble. */
   action?:
@@ -678,6 +682,7 @@ export interface JsHvigorCompilePluginPlanConfig {
   preview?: boolean
   target?: string
   mode?: string
+  debuggable?: boolean
 }
 
 export interface JsJsonSourceMap {

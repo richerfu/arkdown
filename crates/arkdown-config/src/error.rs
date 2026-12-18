@@ -28,6 +28,20 @@ pub enum ConfigError {
     #[error("Product '{0}' not found in build-profile.json5")]
     ProductNotFound(String),
 
+    #[error(
+        "unsupported build mode '{mode}' in {file}; available modes: {}",
+        available_modes
+            .iter()
+            .map(|name| format!("'{name}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )]
+    UnsupportedBuildMode {
+        mode: String,
+        file: PathBuf,
+        available_modes: Vec<String>,
+    },
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 }

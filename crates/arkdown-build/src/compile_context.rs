@@ -102,7 +102,7 @@ impl<'a> CompileEnvKeyBuilder<'a> {
         let compiler_cache_path = arkdown_cache::compiler_cache_path(&self.loader_json.cache_path);
 
         Ok(format!(
-      "{}#target={}#useSourceHash={}#arkts={}#preview={}#checkEntry={}#crossplatform={}#ignoreCrossplatformCheck={}#uiTransformOptimization={}#useGetCurrentBundleName={}",
+      "{}#target={}#buildMode={}#debuggable={}#useSourceHash={}#arkts={}#preview={}#checkEntry={}#crossplatform={}#ignoreCrossplatformCheck={}#uiTransformOptimization={}#useGetCurrentBundleName={}",
       arkdown_cache::CompileEnv::from_plan(
         self.config.sdk_config.compile_sdk_version.clone(),
         self.config.product.compatible_sdk_version.clone(),
@@ -114,6 +114,8 @@ impl<'a> CompileEnvKeyBuilder<'a> {
       )
       .to_key_string(),
       self.target_name,
+      self.config.build_mode.as_str(),
+      self.config.is_debug(),
       self.use_source_hash,
       self.arkts_language_version,
       self.preview_mode,

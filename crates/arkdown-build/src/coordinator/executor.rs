@@ -616,6 +616,7 @@ impl BuildCoordinator {
                 .insert(module.name.clone(), Arc::clone(&cmake_local_dependencies));
             let native_policy = sanitizer_native_policy
                 .clone()
+                .with_debug(module_config.is_debug())
                 .with_release_cmake_build_type(
                     args.hvigor_properties.release_cmake_build_type.as_deref(),
                 )
@@ -679,7 +680,8 @@ impl BuildCoordinator {
                         profile_path: &module_profile_path,
                         kind,
                         target_name: &module_target_name,
-                        build_mode: &config.build_mode,
+                        build_mode: &module_config.build_mode,
+                        debug: module_config.is_debug(),
                         fields,
                     })
                     .map_err(|error| anyhow::anyhow!("CreateBuildProfile failed: {error}"))?;
@@ -1616,7 +1618,7 @@ impl BuildCoordinator {
                         .collect()
                 },
                 device_types: manifest_device_types,
-                is_debug: config.build_mode.is_debuggable(),
+                is_debug: module_config.is_debug(),
             };
 
             let compile_resource_enabled = !skip_res && !res_dirs.is_empty();
@@ -1733,7 +1735,7 @@ impl BuildCoordinator {
                 process_obfuscation.target_name = Some(module_target_name.clone());
                 process_obfuscation.process_consumer_rules(
                     &module_context,
-                    &module_config.build_mode,
+                    module_config.is_debug(),
                     module_config.sdk_config.compile_api_version,
                     module_layout.obfuscation_export_rule_path(),
                 )?;
@@ -2002,7 +2004,7 @@ impl BuildCoordinator {
                         loader_json,
                         _resource_refs,
                         _module_target_name,
-                        _module_config,
+                        module_config,
                     ),
                     (bundle_out,),
                 ),
@@ -2031,7 +2033,7 @@ impl BuildCoordinator {
             let obf_cache_dir = PathBuf::from(&loader_json.cache_path).join("obfuscation");
             let dependency_rule_files = module_obfuscation.dependency_rule_files.clone();
             let obfuscation_plan = ObfuscationPlan::from_build_options(
-                &config.build_mode,
+                module_config.is_debug(),
                 Some(obf_config),
                 ObfuscationOutputPaths::new(obf_cache_dir.clone()),
                 None,

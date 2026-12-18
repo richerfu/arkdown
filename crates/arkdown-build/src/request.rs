@@ -213,7 +213,7 @@ pub struct BuildRequest {
     /// Hvigor `enableSignTask`; false keeps signing tasks in the graph but makes
     /// their actions no-op and leaves unsigned package outputs selected.
     pub enable_sign_task: bool,
-    /// Build mode: debug, release, test
+    /// Build mode name: `debug`, `release`, `test`, or a custom mode declared in `app.buildModeSet`.
     pub mode: String,
     /// Hook performance analysis level. Only `verbose` and `trace` enable
     /// Hvigor's compile-event factory.
@@ -416,17 +416,8 @@ impl BuildRequest {
         }
     }
 
-    pub fn build_mode(&self) -> Result<arkdown_core::BuildMode> {
-        match self.mode.as_str() {
-            "debug" => Ok(arkdown_core::BuildMode::Debug),
-            "release" => Ok(arkdown_core::BuildMode::Release),
-            "test" => Ok(arkdown_core::BuildMode::Test),
-            mode => {
-                anyhow::bail!(
-                    "unsupported build mode '{mode}'; expected 'debug', 'release', or 'test'"
-                )
-            }
-        }
+    pub fn build_mode(&self) -> arkdown_core::BuildMode {
+        arkdown_core::BuildMode::from_name(&self.mode)
     }
 
     pub fn output_target(&self) -> Result<arkdown_core::OutputTarget> {

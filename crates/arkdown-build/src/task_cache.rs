@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use arkdown_core::{ArkdownConfig, ArktsLanguageVersion, BuildMode, ObfuscationConfig};
+use arkdown_core::{ArkdownConfig, ArktsLanguageVersion, ObfuscationConfig};
 use arkdown_ets_checker::SkipLinter;
 use arkdown_path::{ArtifactPathSerializer, SourceFileName};
 use arkdown_profile::LoaderJson;
@@ -74,7 +74,7 @@ pub struct TaskInputs {
 }
 
 const TASK_INPUTS_FILE: &str = ".task_inputs";
-const TASK_INPUTS_SCHEMA_VERSION: u32 = 11;
+const TASK_INPUTS_SCHEMA_VERSION: u32 = 12;
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
@@ -223,9 +223,9 @@ impl TaskInputs {
     pub fn with_effective_obfuscation(
         mut self,
         obfuscation: Option<&ObfuscationConfig>,
-        build_mode: &BuildMode,
+        is_debug: bool,
     ) -> Self {
-        self.obfuscation_hash = Self::compute_obfuscation_config_hash(obfuscation, build_mode);
+        self.obfuscation_hash = Self::compute_obfuscation_config_hash(obfuscation, is_debug);
         self
     }
 
@@ -452,17 +452,17 @@ impl TaskInputs {
             .ark_options
             .as_ref()
             .and_then(|options| options.obfuscation.as_ref());
-        Self::compute_obfuscation_config_hash(obfuscation, &config.build_mode)
+        Self::compute_obfuscation_config_hash(obfuscation, config.is_debug())
     }
 
     fn compute_obfuscation_config_hash(
         obfuscation: Option<&ObfuscationConfig>,
-        build_mode: &BuildMode,
+        is_debug: bool,
     ) -> u64 {
         let Some(obf) = obfuscation else {
             return 0;
         };
-        if !obf.is_enabled_for_mode(build_mode)
+        if !obf.is_enabled(is_debug)
             || (obf.rule_files.is_empty() && obf.consumer_rule_files.is_empty())
         {
             return 0;
@@ -537,6 +537,7 @@ mod tests {
             .unwrap());
     }
     use super::*;
+    use arkdown_core::BuildMode;
     use std::path::PathBuf;
 
     fn make_loader(compile_entry: Vec<String>, cache_path: &str) -> LoaderJson {
@@ -611,6 +612,7 @@ mod tests {
                 runtime_os: "OpenHarmony".to_string(),
                 signing_config: None,
                 build_option: BuildOption {
+                    debuggable: None,
                     preload_system_so: false,
                     preload_so: vec![],
                     deduplicate_har: false,
@@ -938,7 +940,7 @@ mod tests {
         let product_only = TaskInputs::compute(&config, &loader, &make_snapshot("index source"));
         let effective = product_only
             .clone()
-            .with_effective_obfuscation(Some(&module_obfuscation), &config.build_mode)
+            .with_effective_obfuscation(Some(&module_obfuscation), config.is_debug())
             .with_compile_env("module-release-obfuscation".to_string());
         assert_eq!(product_only.obfuscation_hash, 0);
         assert_ne!(effective.obfuscation_hash, 0);
@@ -946,7 +948,7 @@ mod tests {
 
         std::fs::write(&module_rules, "-enable-toplevel-obfuscation\n").unwrap();
         let changed =
-            product_only.with_effective_obfuscation(Some(&module_obfuscation), &config.build_mode);
+            product_only.with_effective_obfuscation(Some(&module_obfuscation), config.is_debug());
         assert_ne!(effective.obfuscation_hash, changed.obfuscation_hash);
     }
 }

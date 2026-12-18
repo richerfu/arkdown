@@ -35,6 +35,9 @@ pub struct BuildProfileInput<'a> {
     pub kind: BuildProfileKind<'a>,
     pub target_name: &'a str,
     pub build_mode: &'a BuildMode,
+    /// Effective debuggability from resolved `BuildOption::debuggable`
+    /// (`TargetTaskService.isDebug()`).
+    pub debug: bool,
     pub fields: &'a serde_json::Map<String, serde_json::Value>,
 }
 
@@ -111,12 +114,12 @@ impl BuildProfileWriter {
         Ok(source)
     }
 
-    fn build_mode_name(&self, input: &BuildProfileInput<'_>) -> &'static str {
+    fn build_mode_name<'a>(&self, input: &BuildProfileInput<'a>) -> &'a str {
         input.build_mode.as_str()
     }
 
     fn debug(&self, input: &BuildProfileInput<'_>) -> bool {
-        input.build_mode.is_debuggable()
+        input.debug
     }
 
     fn validate_field(
@@ -197,6 +200,7 @@ mod tests {
                 },
                 target_name: "default",
                 build_mode: &BuildMode::Debug,
+                debug: true,
                 fields: &fields,
             })
             .unwrap();
@@ -230,11 +234,55 @@ mod tests {
                 kind: BuildProfileKind::Har { version: "1.0.0" },
                 target_name: "default",
                 build_mode: &BuildMode::Release,
+                debug: false,
                 fields: &fields,
             })
             .unwrap_err();
 
         assert!(error.to_string().contains("entry/build-profile.json5"));
         assert!(error.to_string().contains("only supports"));
+    }
+
+    /// Upstream `BuildProfileTask` / `HarBuildProfileTask`: `BUILD_MODE_NAME`
+    /// carries the declared custom mode string while `DEBUG` tracks the
+    /// effective resolved `debuggable` boolean.
+    #[test]
+    fn custom_build_mode_emits_declared_name_with_effective_debug_flag() {
+        let fields = serde_json::Map::new();
+        let mode = BuildMode::from_name("staging");
+        let har_release_like = BuildProfileWriter::new()
+            .render(&BuildProfileInput {
+                output_path: Path::new("BuildProfile.ets"),
+                profile_path: Path::new("entry/build-profile.json5"),
+                kind: BuildProfileKind::Har { version: "1.0.0" },
+                target_name: "default",
+                build_mode: &mode,
+                debug: false,
+                fields: &fields,
+            })
+            .expect("render HAR staging BuildProfile.ets");
+        assert!(har_release_like.contains("export const BUILD_MODE_NAME = 'staging';"));
+        assert!(har_release_like.contains("export const DEBUG = false;"));
+
+        let app_debug_like = BuildProfileWriter::new()
+            .render(&BuildProfileInput {
+                output_path: Path::new("BuildProfile.ets"),
+                profile_path: Path::new("entry/build-profile.json5"),
+                kind: BuildProfileKind::Application {
+                    bundle_name: "com.example.app",
+                    bundle_type: "app",
+                    version_code: 100,
+                    version_name: "1.0.0",
+                    product_name: "default",
+                    build_version: None,
+                },
+                target_name: "default",
+                build_mode: &mode,
+                debug: true,
+                fields: &fields,
+            })
+            .expect("render app staging BuildProfile.ets");
+        assert!(app_debug_like.contains("export const BUILD_MODE_NAME = 'staging';"));
+        assert!(app_debug_like.contains("export const DEBUG = true;"));
     }
 }

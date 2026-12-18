@@ -187,6 +187,7 @@ impl InputFingerprintSet {
             if let Some(path) = &module.module_json_path {
                 builder.add_file(path)?;
             }
+            builder.add_file_if_present(&module.root.join("build-profile.json5"))?;
         }
         Ok(builder.finish())
     }
@@ -407,6 +408,10 @@ impl<'a> ProjectFingerprintInventory<'a> {
         }
         if let Some(module_json_path) = &module.module_json_path {
             paths.dependencies.insert(module_json_path.clone());
+        }
+        let module_build_profile = module.root.join("build-profile.json5");
+        if module_build_profile.is_file() {
+            paths.dependencies.insert(module_build_profile);
         }
 
         let project_layout = ProjectPathLayout::new(&self.project.root);

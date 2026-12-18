@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use arkdown_config::build_profile::parse_api_version;
-use arkdown_core::{
-    ArkdownConfig, BuildMode, HarArtifactType, ModuleConfig, ObfuscationConfig, OutputTarget,
-};
+use arkdown_core::{ArkdownConfig, HarArtifactType, ModuleConfig, ObfuscationConfig, OutputTarget};
 use arkdown_obfuscate::{
     ArkguardAdapterOptions, BytecodeObfuscationInput, BytecodeObfuscationModuleRecord,
     ConsumerObfuscationFileWriter, ObfuscationModuleFile, ObfuscationModuleInput,
@@ -578,9 +576,9 @@ impl ModuleObfuscationContext {
             .ark_options
             .as_ref()
             .and_then(|options| options.obfuscation.clone());
+        let is_debug = build_option.is_debuggable_for(&config.build_mode);
         let dependency_rule_files = if effective.as_ref().is_some_and(|obfuscation| {
-            obfuscation.is_enabled_for_mode(&config.build_mode)
-                || !obfuscation.consumer_rule_files.is_empty()
+            obfuscation.is_enabled(is_debug) || !obfuscation.consumer_rule_files.is_empty()
         }) {
             let module_context = session.module_context(&module.name).ok_or_else(|| {
                 anyhow::anyhow!("missing module compile context for {}", module.name)
@@ -598,7 +596,7 @@ impl ModuleObfuscationContext {
         })
     }
 
-    pub fn is_enabled(&self, build_mode: &BuildMode) -> bool {
+    pub fn is_enabled(&self, is_debug: bool) -> bool {
         // hvigor UnitTestArkCompile/OhosTestArkCompile delete obfuscationOptions;
         // local unit-test and ohosTest builds never obfuscate.
         if matches!(self.output_target, OutputTarget::Test)
@@ -608,14 +606,14 @@ impl ModuleObfuscationContext {
         }
         self.config
             .as_ref()
-            .is_some_and(|config| config.is_enabled_for_mode(build_mode))
+            .is_some_and(|config| config.is_enabled(is_debug))
     }
 
     /// `ProcessObfuscationFiles.taskShouldDo()` from hvigor 6.24.3.
     pub fn should_process_consumer_rules(
         &self,
         module_context: &ModuleCompileContext,
-        build_mode: &BuildMode,
+        is_debug: bool,
     ) -> bool {
         if !matches!(self.output_target, OutputTarget::Har) {
             return false;
@@ -631,7 +629,7 @@ impl ModuleObfuscationContext {
                 .source_roots
                 .iter()
                 .any(|root| root == &default_ets || root == &target_ets);
-        let is_obfuscated_har = !build_mode.is_debuggable()
+        let is_obfuscated_har = !is_debug
             && (self
                 .config
                 .as_ref()
@@ -649,13 +647,13 @@ impl ModuleObfuscationContext {
     pub fn process_consumer_rules(
         &self,
         module_context: &ModuleCompileContext,
-        build_mode: &BuildMode,
+        is_debug: bool,
         compile_api_version: u32,
         output_path: PathBuf,
     ) -> Result<()> {
-        if !self.should_process_consumer_rules(module_context, build_mode)
+        if !self.should_process_consumer_rules(module_context, is_debug)
             || compile_api_version < 10
-            || build_mode.is_debuggable()
+            || is_debug
         {
             return Ok(());
         }

@@ -123,6 +123,7 @@ fn fixture(root: &Path) -> (ArkdownConfig, ProjectSnapshot) {
             runtime_os: "OpenHarmony".to_string(),
             signing_config: None,
             build_option: BuildOption {
+                debuggable: None,
                 strict_mode: StrictModeConfig {
                     case_sensitive_check: false,
                     use_normalized_ohm_url: true,

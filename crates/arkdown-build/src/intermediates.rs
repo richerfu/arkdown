@@ -1482,7 +1482,7 @@ impl IntermediateArtifactWriter {
         compile_cache: &Path,
         release_output: &Path,
         package_handoff: SourceMapPackageHandoff<'_>,
-        build_mode: &arkdown_core::BuildMode,
+        is_debug: bool,
         source_map_input_fingerprints: &[SourceMapInputFingerprint],
     ) -> Result<PathBuf> {
         let package_intermediate = match package_handoff {
@@ -1509,7 +1509,7 @@ impl IntermediateArtifactWriter {
         if let Some(package_intermediate) = package_intermediate {
             self.copy_if_exists(origin, package_intermediate)?;
         }
-        if matches!(build_mode, arkdown_core::BuildMode::Release) {
+        if !is_debug {
             self.copy_if_exists(origin, release_output)?;
             fs_err::remove_file(origin).with_context(|| {
                 format!(

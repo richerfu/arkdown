@@ -90,6 +90,7 @@ fn make_config() -> Arc<ArkdownConfig> {
             runtime_os: "HarmonyOS".to_string(),
             signing_config: None,
             build_option: BuildOption {
+                debuggable: None,
                 preload_system_so: false,
                 preload_so: vec![],
                 deduplicate_har: false,

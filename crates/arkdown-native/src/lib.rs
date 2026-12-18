@@ -50,7 +50,7 @@ mod tests {
     };
     use super::*;
     use arkdown_core::{
-        BuildMode, ExternalNativeOptions, ModuleConfig, NativeLibFilterOption, NativeLibOption,
+        ExternalNativeOptions, ModuleConfig, NativeLibFilterOption, NativeLibOption,
         NativeLibPackageSelection, OhosModuleType,
     };
     use arkdown_path::{canonicalize_or_owned, ArtifactPathSerializer};
@@ -151,6 +151,7 @@ mod tests {
             }),
             sanitizers: NativeBuildSanitizers::new(true, false, false, false),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -263,6 +264,7 @@ mod tests {
             }),
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -409,6 +411,7 @@ mod tests {
             }),
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "release".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -466,6 +469,7 @@ mod tests {
             }),
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "release".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -581,7 +585,7 @@ mod tests {
         let output = DebugSymbolCollector::new(
             module_root,
             "entry".to_string(),
-            BuildMode::Release,
+            false,
             source_map_intermediate,
             Some(source_map_origin),
             name_cache,
@@ -608,7 +612,7 @@ mod tests {
         let output = DebugSymbolCollector::new(
             module_root.clone(),
             "entry".to_string(),
-            BuildMode::Debug,
+            true,
             tmp.path().join("sourceMaps.map"),
             None,
             tmp.path().join("nameCache.json"),
@@ -639,7 +643,7 @@ mod tests {
             tmp.path().to_path_buf(),
             "default".to_string(),
             "default".to_string(),
-            BuildMode::Release,
+            false,
             modules,
             None,
         )
@@ -957,6 +961,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -983,6 +988,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -1016,6 +1022,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -1046,6 +1053,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -1071,6 +1079,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -1302,6 +1311,7 @@ mod tests {
             external_native_options: None,
             sanitizers: NativeBuildSanitizers::default(),
             build_mode: "debug".to_string(),
+            is_debug: None,
             sdk_toolchain: NativeSdkToolchain::default(),
             collect_all_libs: false,
             release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
@@ -1965,5 +1975,114 @@ mod tests {
         .expect("excludeFromHar=false should include dependency native libraries");
         assert_eq!(libs.len(), 1);
         assert_eq!(libs[0].file_name().unwrap(), "libdependency.so");
+    }
+
+    /// Upstream `BuildNativeWithCmake` / `ModulePathInfoIml.getCxxDir`:
+    /// `.cxx/<product>/<target>/<buildModeName>` uses the declared custom mode
+    /// name while `CMAKE_BUILD_TYPE` follows effective `isDebug`.
+    #[test]
+    fn custom_build_mode_isolates_cxx_dir_and_derives_cmake_build_type_from_effective_debug() {
+        let tmp = tempfile::tempdir().unwrap();
+        let module_root = tmp.path().join("entry");
+        let cmake = tmp.path().join("sdk/native/build-tools/cmake/bin/cmake");
+        let ninja = tmp.path().join("sdk/native/build-tools/cmake/bin/ninja");
+        let native_dir = tmp.path().join("sdk/native");
+        let toolchain_file = native_dir.join("build/cmake/ohos.toolchain.cmake");
+        let toolchain = ResolvedNativeSdkToolchain {
+            cmake: &cmake,
+            ninja: &ninja,
+            native_dir: &native_dir,
+            toolchain_file: &toolchain_file,
+            compiler: &NativeCompilerDriver::SdkClang,
+        };
+        let layout = NativeModuleLayout::for_variant(&module_root, "default", "default");
+        assert_eq!(
+            layout.ninja_work_dir("staging"),
+            module_root.join(".cxx/default/default/staging")
+        );
+
+        let build_dir = layout.ninja_work_dir("staging").join("arm64-v8a");
+        let output_dir = layout.cmake_obj_dir().join("arm64-v8a");
+        let find_root = layout.cmake_dependency_root("staging").join("arm64-v8a");
+        let source_dir = module_root.join("src/main/cpp");
+        let make_args = |is_debug: bool| {
+            let config = NativeBuildConfig {
+                module_root: module_root.clone(),
+                product_name: "default".to_string(),
+                target_name: "default".to_string(),
+                abi_filters: vec!["arm64-v8a".to_string()],
+                enable_cmake_build: true,
+                external_native_options: None,
+                sanitizers: NativeBuildSanitizers::default(),
+                build_mode: "staging".to_string(),
+                is_debug: Some(is_debug),
+                sdk_toolchain: NativeSdkToolchain::default(),
+                collect_all_libs: false,
+                release_cmake_build_type: NativeReleaseCmakeBuildType::default(),
+            };
+            config
+                .cmake_configure_command(CmakeConfigureCommandInput {
+                    toolchain: &toolchain,
+                    cmake_toolchain_file: &toolchain_file,
+                    abi: "arm64-v8a",
+                    source_dir: &source_dir,
+                    build_dir: &build_dir,
+                    output_dir: &output_dir,
+                    cmake_find_root: &find_root,
+                })
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert!(make_args(false).contains(&"-DCMAKE_BUILD_TYPE=Release".to_string()));
+        assert!(make_args(true).contains(&"-DCMAKE_BUILD_TYPE=Debug".to_string()));
+    }
+
+    /// Upstream `CollectDebugSymbol.isDebug()`: non-debuggable custom modes
+    /// collect symbols by default under `symbol/release`, whereas debuggable
+    /// custom modes skip collection unless explicitly overridden.
+    #[test]
+    fn debug_symbol_collector_uses_effective_debug_flag_for_custom_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let module_root = tmp.path().join("entry");
+        let source_map = tmp.path().join("sourceMaps.map");
+        let name_cache = tmp.path().join("nameCache.json");
+        fs::create_dir_all(&module_root).unwrap();
+        fs::write(&source_map, b"{}").unwrap();
+        fs::write(&name_cache, b"{}").unwrap();
+
+        let debug_out = DebugSymbolCollector::new(
+            module_root.clone(),
+            "entry".to_string(),
+            true,
+            source_map.clone(),
+            None,
+            name_cache.clone(),
+        )
+        .collect()
+        .expect("debuggable custom mode skips debug symbols by default");
+        assert!(debug_out.source_map.is_none());
+        assert!(debug_out.name_cache.is_none());
+
+        let release_like_out = DebugSymbolCollector::new(
+            module_root.clone(),
+            "entry".to_string(),
+            false,
+            source_map,
+            None,
+            name_cache,
+        )
+        .collect()
+        .expect("non-debuggable custom mode collects debug symbols under symbol/release");
+        let collected_map = release_like_out.source_map.expect("source map collected");
+        assert!(
+            collected_map
+                .to_string_lossy()
+                .replace('\\', "/")
+                .contains("/symbol/release/"),
+            "expected symbol/release subdir, got {}",
+            collected_map.display()
+        );
     }
 }

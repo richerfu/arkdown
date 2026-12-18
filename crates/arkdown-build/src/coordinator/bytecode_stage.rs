@@ -206,7 +206,7 @@ impl BuildCoordinator {
             // only for non-debuggable builds without bytecode obfuscation, and
             // `--transform-lib` when `arkOptions.transformLib` is configured.
             let ark_options = &module_config.product.build_option.ark_options;
-            let branch_elimination = config.build_mode.is_release()
+            let branch_elimination = module_config.is_release_like()
                 && pending_bytecode_obfuscations[bundle_index].is_none()
                 && ark_options
                     .as_ref()
@@ -245,7 +245,7 @@ impl BuildCoordinator {
                             config.sdk_config.es2abc_path.clone(),
                             Arc::clone(&session.sdk.es2abc_options),
                             compile_target.api_version(),
-                            config.build_mode.is_debuggable(),
+                            module_config.is_debug(),
                         )
                         .with_target_api_sub_version(compile_target.api_sub_version())
                         .with_branch_elimination(branch_elimination)
@@ -331,7 +331,7 @@ impl BuildCoordinator {
                         config.sdk_config.es2abc_path.clone(),
                         Arc::clone(&session.sdk.es2abc_options),
                         compile_target.api_version(),
-                        config.build_mode.is_debuggable(),
+                        module_config.is_debug(),
                     )
                     .with_target_api_sub_version(compile_target.api_sub_version())
                     .with_branch_elimination(false)
@@ -365,7 +365,7 @@ impl BuildCoordinator {
                         config.sdk_config.es2abc_path.clone(),
                         Arc::clone(&session.sdk.es2abc_options),
                         compile_target.api_version(),
-                        config.build_mode.is_debuggable(),
+                        module_config.is_debug(),
                     )
                     .with_target_api_sub_version(compile_target.api_sub_version())
                     .with_branch_elimination(false)
@@ -395,7 +395,7 @@ impl BuildCoordinator {
                         config.sdk_config.es2abc_path.clone(),
                         Arc::clone(&session.sdk.es2abc_options),
                         compile_target.api_version(),
-                        config.build_mode.is_debuggable(),
+                        module_config.is_debug(),
                     )
                     .with_target_api_sub_version(compile_target.api_sub_version())
                     .with_branch_elimination(branch_elimination)
@@ -552,7 +552,7 @@ impl BuildCoordinator {
                         config.sdk_config.es2abc_path.clone(),
                         Arc::clone(&session.sdk.es2abc_options),
                         compile_target.api_version(),
-                        config.build_mode.is_debuggable(),
+                        module_config.is_debug(),
                     )
                     .with_target_api_sub_version(compile_target.api_sub_version())
                     .with_branch_elimination(branch_elimination)
@@ -624,7 +624,7 @@ impl BuildCoordinator {
                 module_config.as_ref(),
                 module,
                 loader_json,
-                module_obfuscation.is_enabled(&config.build_mode),
+                module_obfuscation.is_enabled(module_config.is_debug()),
                 module_target_name,
                 args.hvigor_properties.rollup_cache_use_source_hash,
                 self.session.arkts_language_version,
@@ -644,7 +644,7 @@ impl BuildCoordinator {
                     .with_arkts_language_version(self.session.arkts_language_version)
                     .with_effective_obfuscation(
                         module_obfuscation.config.as_ref(),
-                        &config.build_mode,
+                        module_config.is_debug(),
                     )
                     .with_compile_env(task_compile_env)
                     .with_plugin_hash(task_plugin_hash)
@@ -668,7 +668,7 @@ impl BuildCoordinator {
                 tracing::warn!(error = %e, "failed to save task inputs cache");
             }
 
-            let build_mode_str = config.build_mode.as_str();
+            let build_mode_str = module_config.build_mode.as_str();
             let compile_info_path = cache_dir.join("compileInfo.json");
             let compile_info = serde_json::json!({ "buildMode": build_mode_str });
             if let Err(e) = fs_err::write(

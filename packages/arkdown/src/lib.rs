@@ -344,6 +344,7 @@ pub struct JsHvigorCompilePluginPlanConfig {
   pub preview: Option<bool>,
   pub target: Option<String>,
   pub mode: Option<String>,
+  pub debuggable: Option<bool>,
 }
 
 impl From<JsHvigorCompilePluginPlanConfig> for HvigorCompilePluginPlanConfig {
@@ -353,6 +354,7 @@ impl From<JsHvigorCompilePluginPlanConfig> for HvigorCompilePluginPlanConfig {
       preview: value.preview.unwrap_or(false),
       target: value.target,
       mode: value.mode,
+      debuggable: value.debuggable,
     }
   }
 }
@@ -2342,6 +2344,8 @@ pub struct BuildConfig {
   pub log_level: Option<String>,
   pub project: Option<String>,
   pub target: Option<String>,
+  /// Build mode name: `debug`, `release`, `test`, or any custom mode declared
+  /// in project `build-profile.json5` `app.buildModeSet`.
   pub mode: Option<String>,
   /// Product action. Omitted performs a complete assemble.
   #[napi(

@@ -156,7 +156,7 @@ impl<'a> HvigorCompilePluginShareBuilder<'a> {
             check_entry: self.args.check_entry,
             watch_mode,
             byte_code_har_integrated_optimization: self.args.byte_code_har_integrated_optimization,
-            single_file_emit: self.config.build_mode.is_debuggable()
+            single_file_emit: self.config.is_debug()
                 && self.args.hvigor_properties.single_file_emit
                 && !self.coverage_enabled,
             rollup_cache_use_source_hash: self.args.hvigor_properties.rollup_cache_use_source_hash,
@@ -190,7 +190,12 @@ impl<'a> HvigorCompilePluginShareBuilder<'a> {
         project_config.insert("target".into(), self.args.target.clone().into());
         project_config.insert(
             "buildArkMode".into(),
-            self.config.build_mode.as_str().into(),
+            if self.config.is_debug() {
+                "debug"
+            } else {
+                "release"
+            }
+            .into(),
         );
         project_config.insert(
             "isByteCodeHarOptimize".into(),

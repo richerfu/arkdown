@@ -6,7 +6,8 @@ use arkdown_core::{
 };
 
 use crate::build_profile::{
-    parse_api_version, BuildOptionDecoder, RawAppJson5, RawBuildProfile, RawSigningMaterial,
+    parse_api_version, BuildProfileValue, ProjectBuildModeCatalog, ProjectBuildOptionResolver,
+    RawAppJson5, RawBuildProfile, RawSigningMaterial,
 };
 use crate::error::ConfigError;
 use crate::module_json::RawModuleJson;
@@ -93,9 +94,11 @@ impl<'a> ArkdownConfigLoader<'a> {
         let root = root.as_path();
 
         // -----------------------------------------------------------------------
-        // 1. Parse build-profile.json5 and AppScope/app.json5
+        // 1. Parse build-profile.json5 (single read) and AppScope/app.json5
         // -----------------------------------------------------------------------
-        let profile = RawBuildProfile::load(root)?;
+        let (profile_value, profile_path) = BuildProfileValue::load(root)?;
+        let profile = RawBuildProfile::from_value(&profile_value.value, &profile_path)?;
+        ProjectBuildModeCatalog::new(&profile.app.build_mode_set, &profile_path).validate(&mode)?;
         let app_json5 = RawAppJson5::load(root)?;
 
         // -----------------------------------------------------------------------
@@ -152,12 +155,14 @@ impl<'a> ArkdownConfigLoader<'a> {
                 .map(|material| signing_config_decoder.decode(Some(name), material))
         });
 
-        let build_option = BuildOptionDecoder::new(
-            raw_product.build_option.as_ref(),
+        let build_option = ProjectBuildOptionResolver::new(
+            &profile_value,
             root,
-            &root.join("build-profile.json5"),
+            &profile_path,
+            &raw_product.name,
+            mode.as_str(),
         )
-        .decode()?;
+        .resolve()?;
         let arkts_version = raw_product
             .arkts_version
             .as_deref()
@@ -698,5 +703,186 @@ mod tests {
         assert!(!OhosModuleType::Har.matches_output_target(&OutputTarget::Hap));
         assert!(OhosModuleType::Har.matches_output_target(&OutputTarget::Har));
         assert!(OhosModuleType::Shared.matches_output_target(&OutputTarget::Hsp));
+    }
+
+    /// Upstream `BuildModeManager.initProjectBuildOptions`: declared custom modes
+    /// in `app.buildModeSet` are accepted and merge `app.buildModeSet[mode].buildOption`
+    /// beneath `app.products[product].buildOption`.
+    #[test]
+    fn test_load_config_custom_build_mode_merges_build_mode_set_and_product_precedence() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            tmp.path().join("build-profile.json5"),
+            r#"{
+                app: {
+                    products: [{
+                        name: "default",
+                        bundleName: "com.example.staging",
+                        compatibleSdkVersion: "5.0.0(12)",
+                        runtimeOS: "HarmonyOS",
+                        buildOption: {
+                            arkOptions: {
+                                buildProfileFields: {
+                                    SHARED: "from-product"
+                                }
+                            }
+                        }
+                    }],
+                    buildModeSet: [
+                        { name: "debug" },
+                        {
+                            name: "staging",
+                            buildOption: {
+                                debuggable: false,
+                                strictMode: { caseSensitiveCheck: true },
+                                arkOptions: {
+                                    buildProfileFields: {
+                                        ENV: "staging",
+                                        SHARED: "from-mode"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                },
+                modules: []
+            }"#,
+        )
+        .expect("write build-profile.json5");
+
+        match load_config(
+            tmp.path(),
+            BuildMode::from_name("staging"),
+            OutputTarget::Har,
+            None,
+            None,
+        ) {
+            Ok(cfg) => {
+                assert_eq!(cfg.build_mode.as_str(), "staging");
+                assert!(!cfg.is_debug());
+                assert!(cfg.is_release_like());
+                assert_eq!(cfg.compiler_build_mode(), "Release");
+                assert_eq!(cfg.product.build_option.debuggable, Some(false));
+                assert!(cfg.product.build_option.strict_mode.case_sensitive_check);
+                let fields = &cfg
+                    .product
+                    .build_option
+                    .ark_options
+                    .as_ref()
+                    .expect("ark_options")
+                    .build_profile_fields;
+                assert_eq!(fields["ENV"], "staging");
+                assert_eq!(fields["SHARED"], "from-product");
+            }
+            Err(ConfigError::SdkNotFound) => {
+                // Acceptable on machines without DevEco Studio
+            }
+            Err(error) => panic!("unexpected error: {error}"),
+        }
+    }
+
+    /// Upstream `BuildOptionUtil.validateBuildMode`: undeclared modes fail with a
+    /// typed diagnostic listing all available modes (`app.buildModeSet` union
+    /// built-in `debug`, `release`, `test`).
+    #[test]
+    fn test_load_config_undeclared_build_mode_reports_available_modes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            tmp.path().join("build-profile.json5"),
+            r#"{
+                app: {
+                    products: [{ name: "default", compatibleSdkVersion: "5.0.0(12)" }],
+                    buildModeSet: [{ name: "debug" }, { name: "staging" }]
+                },
+                modules: []
+            }"#,
+        )
+        .expect("write build-profile.json5");
+
+        let error = load_config(
+            tmp.path(),
+            BuildMode::from_name("canary"),
+            OutputTarget::Har,
+            None,
+            None,
+        )
+        .expect_err("undeclared mode must be rejected");
+        match &error {
+            ConfigError::UnsupportedBuildMode {
+                mode,
+                available_modes,
+                ..
+            } => {
+                assert_eq!(mode, "canary");
+                assert_eq!(available_modes, &["debug", "staging", "release", "test"]);
+            }
+            other => panic!("expected UnsupportedBuildMode, got {other:?}"),
+        }
+        let message = error.to_string();
+        assert!(message.contains("'canary'"), "message: {message}");
+        assert!(
+            message.contains("'debug', 'staging', 'release', 'test'"),
+            "message: {message}"
+        );
+
+        // When buildModeSet is absent, only built-in modes are available.
+        std::fs::write(
+            tmp.path().join("build-profile.json5"),
+            r#"{
+                app: {
+                    products: [{ name: "default", compatibleSdkVersion: "5.0.0(12)" }]
+                },
+                modules: []
+            }"#,
+        )
+        .expect("write build-profile.json5 without buildModeSet");
+        let absent_error = load_config(
+            tmp.path(),
+            BuildMode::from_name("staging"),
+            OutputTarget::Har,
+            None,
+            None,
+        )
+        .expect_err("custom mode without buildModeSet must be rejected");
+        match absent_error {
+            ConfigError::UnsupportedBuildMode {
+                mode,
+                available_modes,
+                ..
+            } => {
+                assert_eq!(mode, "staging");
+                assert_eq!(available_modes, vec!["debug", "release", "test"]);
+            }
+            other => panic!("expected UnsupportedBuildMode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_load_config_rejects_invalid_declared_build_mode_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            tmp.path().join("build-profile.json5"),
+            r#"{
+                app: {
+                    products: [{ name: "default", compatibleSdkVersion: "5.0.0(12)" }],
+                    buildModeSet: [{ name: "../escape" }]
+                },
+                modules: []
+            }"#,
+        )
+        .expect("write build-profile.json5");
+
+        let error = load_config(
+            tmp.path(),
+            BuildMode::from_name("../escape"),
+            OutputTarget::Har,
+            None,
+            None,
+        )
+        .expect_err("path-unsafe declared build mode name must fail validation");
+        assert!(
+            matches!(error, ConfigError::ValidationError { .. }),
+            "expected ValidationError, got {error:?}"
+        );
     }
 }

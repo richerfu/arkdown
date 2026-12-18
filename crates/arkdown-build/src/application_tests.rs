@@ -140,7 +140,7 @@ fn bytecode_har_release_source_maps_move_to_compile_cache_like_hvigor() {
             &compile_cache,
             &release_output,
             SourceMapPackageHandoff::Suppress(&stale_package_intermediate),
-            &arkdown_core::BuildMode::Release,
+            false,
             &[],
         )
         .expect("stage release source map");
@@ -178,7 +178,7 @@ fn debug_source_maps_keep_loader_and_package_intermediate_for_hap_like_hvigor() 
             &compile_cache,
             &release_output,
             SourceMapPackageHandoff::Materialize(&package_intermediate),
-            &arkdown_core::BuildMode::Debug,
+            true,
             &[],
         )
         .expect("stage debug source map");
@@ -210,7 +210,7 @@ fn release_source_maps_keep_package_intermediate_for_hap_like_hvigor() {
             &compile_cache,
             &release_output,
             SourceMapPackageHandoff::Materialize(&package_intermediate),
-            &arkdown_core::BuildMode::Release,
+            false,
             &[],
         )
         .expect("stage release source map");
@@ -256,7 +256,7 @@ fn incremental_source_maps_prepend_regenerated_entries_like_latest_ets_loader() 
             SourceMapPackageHandoff::Materialize(
                 &temp.path().join("source_map/default/sourceMaps.map"),
             ),
-            &arkdown_core::BuildMode::Debug,
+            true,
             &[SourceMapInputFingerprint {
                 key: "Index.ts".to_string(),
                 content_hash: "cold-index-source".to_string(),
@@ -283,7 +283,7 @@ fn incremental_source_maps_prepend_regenerated_entries_like_latest_ets_loader() 
             SourceMapPackageHandoff::Materialize(
                 &temp.path().join("source_map/default/sourceMaps.map"),
             ),
-            &arkdown_core::BuildMode::Debug,
+            true,
             &[SourceMapInputFingerprint {
                 key: "Index.ts".to_string(),
                 content_hash: "changed-index-source".to_string(),

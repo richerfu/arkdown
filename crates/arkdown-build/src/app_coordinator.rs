@@ -449,7 +449,7 @@ impl AppBuildCoordinator {
                 .build_target_name
                 .clone()
                 .unwrap_or_else(|| "default".to_string()),
-            self.config.build_mode.clone(),
+            self.config.is_debug(),
             self.config.modules.clone(),
             self.args.collect_debug_symbol,
         );

@@ -9,8 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use arkdown_core::{
-    BuildMode, ExternalNativeOptions, ModuleConfig, NativeLibOption, NativeLibPackageSelection,
-    OhosModuleType,
+    ExternalNativeOptions, ModuleConfig, NativeLibOption, NativeLibPackageSelection, OhosModuleType,
 };
 use arkdown_path::{canonicalize_or_owned, ArtifactPathSerializer, HvigorNativeLibraryPattern};
 use arkdown_session::dependency_graph::snapshot::{
@@ -50,8 +49,13 @@ pub struct NativeBuildConfig {
     /// Sanitizer flags to pass into CMake. Hvigor warns when several are
     /// enabled but still forwards every selected flag.
     pub sanitizers: NativeBuildSanitizers,
-    /// Build mode passed to CMake. Mirrors hvigor `targetService.getBuildMode()`.
+    /// Build mode name for `.cxx/<product>/<target>/<mode>` isolation.
+    /// Mirrors hvigor `getBuildModeName()`.
     pub build_mode: String,
+    /// Effective debuggability for CMake `CMAKE_BUILD_TYPE`. Mirrors hvigor
+    /// `targetService.isDebug()` (`Debug` when true, configured release CMake
+    /// build type when false).
+    pub is_debug: Option<bool>,
     /// SDK native toolchain paths resolved from the active build session.
     pub sdk_toolchain: NativeSdkToolchain,
     /// `buildOption.nativeLib.collectAllLibs`.
@@ -202,6 +206,7 @@ pub struct NativeLibCollectionPolicy {
     pub(crate) binxo_config: Option<bool>,
     pub(crate) read_elf: Option<PathBuf>,
     pub(crate) build_mode: String,
+    pub(crate) is_debug: Option<bool>,
     pub(crate) sdk_toolchain: NativeSdkToolchain,
     pub(crate) native_lib: NativeLibOption,
     pub(crate) external_native_options: Option<ExternalNativeOptions>,
@@ -223,6 +228,12 @@ impl NativeLibCollectionPolicy {
 
     pub fn with_build_mode(mut self, build_mode: String) -> Self {
         self.build_mode = build_mode;
+        self
+    }
+
+    /// Set effective debuggability for `CMAKE_BUILD_TYPE` (`TargetTaskService.isDebug()`).
+    pub fn with_debug(mut self, is_debug: bool) -> Self {
+        self.is_debug = Some(is_debug);
         self
     }
 
@@ -1240,7 +1251,7 @@ pub struct DebugSymbolOutput {
 pub struct DebugSymbolCollector {
     pub(crate) module_root: PathBuf,
     pub(crate) module_name: String,
-    pub(crate) build_mode: BuildMode,
+    pub(crate) is_debug: bool,
     pub(crate) source_map_primary: PathBuf,
     pub(crate) source_map_fallback: Option<PathBuf>,
     pub(crate) name_cache: PathBuf,
@@ -1253,16 +1264,16 @@ impl DebugSymbolCollector {
     pub fn new(
         module_root: PathBuf,
         module_name: String,
-        build_mode: BuildMode,
+        is_debug: bool,
         source_map_primary: PathBuf,
         source_map_fallback: Option<PathBuf>,
         name_cache: PathBuf,
     ) -> Self {
-        let should_collect = matches!(build_mode, BuildMode::Release);
+        let should_collect = !is_debug;
         Self {
             module_root,
             module_name,
-            build_mode,
+            is_debug,
             source_map_primary,
             source_map_fallback,
             name_cache,
@@ -1301,7 +1312,7 @@ impl DebugSymbolCollector {
             .join("outputs")
             .join(&self.target_name)
             .join("symbol")
-            .join(self.build_mode.as_str());
+            .join(if self.is_debug { "debug" } else { "release" });
         std::fs::create_dir_all(&destination).map_err(|error| {
             NativeBuildError::DebugSymbolCollectionFailed {
                 path: destination.clone(),
@@ -1451,7 +1462,7 @@ pub struct ProjectDebugSymbolCollector {
     pub(crate) project_root: PathBuf,
     pub(crate) product_name: String,
     pub(crate) target_name: String,
-    pub(crate) build_mode: BuildMode,
+    pub(crate) is_debug: bool,
     pub(crate) modules: Vec<ModuleConfig>,
     pub(crate) should_collect: bool,
 }
@@ -1461,16 +1472,16 @@ impl ProjectDebugSymbolCollector {
         project_root: PathBuf,
         product_name: String,
         target_name: String,
-        build_mode: BuildMode,
+        is_debug: bool,
         modules: Vec<ModuleConfig>,
         enabled: Option<bool>,
     ) -> Self {
-        let should_collect = enabled.unwrap_or(matches!(build_mode, BuildMode::Release));
+        let should_collect = enabled.unwrap_or(!is_debug);
         Self {
             project_root,
             product_name,
             target_name,
-            build_mode,
+            is_debug,
             modules,
             should_collect,
         }
@@ -1547,7 +1558,11 @@ impl ProjectDebugSymbolCollector {
     }
 
     pub(crate) fn mode_name(&self) -> &'static str {
-        self.build_mode.as_str()
+        if self.is_debug {
+            "debug"
+        } else {
+            "release"
+        }
     }
 
     pub(crate) fn build_zip(&self, destination: &Path) -> NativeBuildResult<PathBuf> {

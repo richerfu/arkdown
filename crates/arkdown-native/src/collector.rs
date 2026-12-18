@@ -384,6 +384,7 @@ impl<'a> NativeLibCollector<'a> {
             external_native_options: self.policy.external_native_options.clone(),
             sanitizers: self.policy.sanitizers,
             build_mode: self.policy.build_mode.clone(),
+            is_debug: self.policy.is_debug,
             sdk_toolchain: self.policy.sdk_toolchain.clone(),
             collect_all_libs: self.policy.native_lib.collect_all_libs,
             release_cmake_build_type: self.policy.release_cmake_build_type,
@@ -1819,10 +1820,13 @@ impl NativeBuildConfig {
     }
 
     pub(crate) fn cmake_build_type(&self) -> &'static str {
-        match self.build_mode.as_str() {
-            "debug" | "Debug" => "Debug",
-            "release" | "Release" => self.release_cmake_build_type.as_str(),
-            _ => "Debug",
+        let is_debug = self
+            .is_debug
+            .unwrap_or(!matches!(self.build_mode.as_str(), "release" | "Release"));
+        if is_debug {
+            "Debug"
+        } else {
+            self.release_cmake_build_type.as_str()
         }
     }
 

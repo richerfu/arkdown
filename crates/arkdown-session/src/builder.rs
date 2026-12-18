@@ -153,7 +153,7 @@ impl BuildSessionBuilder {
         // Phase 7: Capture source contents once. Transform snapshots and
         // built-in Rolldown adapters borrow this immutable inventory instead
         // of walking or re-reading project/package source trees.
-        let source_inventory_roots = self.sdk_source_inventory_roots(&sdk);
+        let source_inventory_roots = self.sdk_source_inventory_roots(&sdk, &build_options);
         let source_store = SourceStore::discover_project(
             &project,
             &source_inventory_roots,
@@ -192,7 +192,11 @@ impl BuildSessionBuilder {
         })
     }
 
-    fn sdk_source_inventory_roots(&self, sdk: &SdkSnapshot) -> Vec<PathBuf> {
+    fn sdk_source_inventory_roots(
+        &self,
+        sdk: &SdkSnapshot,
+        build_options: &BuildOptionProfileInventory,
+    ) -> Vec<PathBuf> {
         let mut roots = BTreeSet::new();
         // `ets_checker.ts::serviceChecker` and the source transform both use
         // ets-loader's `globalModulePaths` as their SDK declaration module
@@ -203,10 +207,15 @@ impl BuildSessionBuilder {
         // as global roots, independently of import-resolved SDK API modules.
         roots.insert(self.config.sdk_config.ets_loader_path.join("declarations"));
         // `ConfigResolver.collectSystemApiWhitelist` performs this inventory
-        // only for an obfuscated release build. Capture the same inputs once
-        // at session startup so the ArkGuard stage never walks or re-reads the
-        // selected SDK.
-        if self.config.build_mode.is_release() {
+        // only for non-debuggable (release-like) obfuscated builds. Capture the
+        // same inputs once at session startup whenever project-level or any
+        // module target's effective buildOption resolves to `debuggable: false`.
+        if self.config.is_release_like()
+            || build_options.any_module_target_non_debuggable(
+                &self.config.product.name,
+                &self.config.build_mode,
+            )
+        {
             roots.extend(sdk.arkguard_source_roots());
         }
         roots.into_iter().collect()

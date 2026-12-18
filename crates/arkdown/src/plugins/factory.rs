@@ -1338,6 +1338,7 @@ mod tests {
             },
             plugins: BundlePluginSet::default(),
             build_mode: BuildMode::Debug,
+            debuggable: true,
             arkts_language_version: arkdown_core::ArktsLanguageVersion::default(),
             target_api_version: 12,
             compatible_sdk_version: "12".to_string(),
@@ -1519,9 +1520,10 @@ mod tests {
     fn end_anchor_stays_last_in_both_build_modes() {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().to_path_buf();
-        for mode in [BuildMode::Debug, BuildMode::Release] {
+        for (mode, debuggable) in [(BuildMode::Debug, true), (BuildMode::Release, false)] {
             let mut plan = make_plan(&root);
             plan.build_mode = mode;
+            plan.debuggable = debuggable;
             let mut input = PluginFactoryInput::from_plan(&plan);
             input.package_plugins = vec![PackagePlugin::new(
                 Pluginable::new_shared(NamedTestPlugin("pipeline-end")),

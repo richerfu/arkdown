@@ -245,6 +245,7 @@ impl<'a> BundlePlanBuilder<'a> {
             },
             plugins: BundlePluginSet::default(),
             build_mode: config.build_mode.clone(),
+            debuggable: config.is_debug(),
             arkts_language_version,
             target_api_version: compile_target.api_version(),
             compatible_sdk_version: config.product.compatible_sdk_version.clone(),

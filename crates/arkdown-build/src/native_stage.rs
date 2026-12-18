@@ -49,6 +49,7 @@ impl<'a> NativeDependencyStageExecutor<'a> {
         let policy = self
             .base_policy
             .clone()
+            .with_debug(input.config.is_debug())
             .with_release_cmake_build_type(self.release_cmake_build_type)
             .with_external_native_options(native.external_native_options.clone())
             .with_native_lib_option(native.native_lib)
