@@ -27,7 +27,9 @@ use arkdown_watcher::{SessionWatcher, WatchChangeKind, WatchInput, WatchInvalida
 use arkdown::plugins::factory::PackagePlugin;
 
 use crate::layout::ModuleBuildLayout;
-use crate::request::{AbcBackendChoice, AnalyzeModeChoice, BuildAction, BuildRequest};
+use crate::request::{
+    AbcBackendChoice, AnalyzeModeChoice, BuildAction, BuildRequest, SigningPolicy,
+};
 
 use super::BuildService;
 use crate::bundle_plan::BundleRuntime;
@@ -77,7 +79,7 @@ pub(super) struct WatchStageInput {
     pub(super) sdk_plugin_host: Option<Arc<dyn arkdown_ets_checker::NativeOhSdkPluginHost>>,
     pub(super) pack_compress_level: Option<u32>,
     pub(super) align_device_types: Vec<String>,
-    pub(super) enable_sign_task: bool,
+    pub(super) signing_policy: SigningPolicy,
     pub(super) collect_debug_symbol: Option<bool>,
     pub(super) ui_transform_optimization: bool,
     pub(super) integrated_hsp_use_get_current_bundle_name: bool,
@@ -161,7 +163,7 @@ impl WatchStageInput {
             heap_reclaimer: args.heap_reclaimer.clone(),
             pack_compress_level: args.pack_compress_level,
             align_device_types: args.align_device_types.clone(),
-            enable_sign_task: args.enable_sign_task,
+            signing_policy: args.signing_policy,
             collect_debug_symbol: args.collect_debug_symbol,
             ui_transform_optimization: args.ui_transform_optimization,
             integrated_hsp_use_get_current_bundle_name: args
@@ -224,7 +226,7 @@ impl WatchStage {
         let heap_reclaimer = input.heap_reclaimer;
         let pack_compress_level = input.pack_compress_level;
         let align_device_types = input.align_device_types;
-        let enable_sign_task = input.enable_sign_task;
+        let signing_policy = input.signing_policy;
         let collect_debug_symbol = input.collect_debug_symbol;
         let ui_transform_optimization = input.ui_transform_optimization;
         let integrated_hsp_use_get_current_bundle_name =
@@ -366,7 +368,7 @@ impl WatchStage {
                     coverage_mode: None,
                     unit_test_replace_page: None,
                     fast_build_app: false,
-                    enable_sign_task,
+                    signing_policy,
                     ohos_debug_asan,
                     ohos_enable_hwasan,
                     ohos_enable_tsan,

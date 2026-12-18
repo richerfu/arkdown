@@ -402,6 +402,13 @@ export interface BuildConfig {
   skipLinter?: boolean | string | string[]
   cache?: boolean
   /**
+   * Per-build signing policy:
+   * - `'auto'` (default): sign when the selected product resolves a signingConfig; otherwise emit unsigned outputs.
+   * - `'skip'`: skip all signing tasks without reading signing materials and emit unsigned outputs.
+   * - `'require'`: require signing and fail explicitly if signingConfig or signing materials are unavailable.
+   */
+  signingPolicy?: 'auto' | 'skip' | 'require'
+  /**
    * Node executable of the JavaScript process that owns this build. The JS
    * service wrapper injects `process.execPath`; SDK subprocesses must not
    * silently select a different Node version from PATH.
@@ -419,9 +426,24 @@ export interface BuildLog {
   fields: Record<string, string | number | boolean | null>
 }
 
+export interface BuildArtifact {
+  path: string
+  kind: 'hap' | 'hsp' | 'har' | 'app' | 'hqf' | 'fast-app' | 'sidecar'
+  /** Signing status of this deliverable for the current build. */
+  signingStatus: 'signed' | 'unsigned' | 'not-applicable'
+  /** Whether this artifact is a primary package deliverable of the current build. */
+  primary: boolean
+}
+
 export interface BuildResult {
   /** All deliverables published by this build, including unsigned/signed packages and sidecars. */
   artifacts: Array<string>
+  /** Structured per-artifact metadata distinguishing signed vs unsigned deliverables. */
+  artifactDetails: Array<BuildArtifact>
+  /** Effective signing policy requested for this build (`'auto' | 'skip' | 'require'`). */
+  signingPolicy: 'auto' | 'skip' | 'require'
+  /** Whether this build produced signed package outputs. */
+  signed: boolean
   elapsedMs: number
 }
 

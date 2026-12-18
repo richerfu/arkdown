@@ -111,6 +111,7 @@ impl BuildService {
             .arkts_version
             .unwrap_or(config.product.arkts_version);
         let config = Arc::new(config);
+        crate::signing::BuildSigningPlan::resolve(&request, config.as_ref())?;
 
         let mut session_builder =
             BuildSessionBuilder::new(config.clone()).with_arkts_language_version(arkts_version);

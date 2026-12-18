@@ -504,7 +504,7 @@ impl BuildCoordinator {
           targets = ?target_plan.target_names,
           "multi-target: executing the complete build pipeline once per target"
         );
-        let mut artifacts = BuildOutput::default();
+        let mut artifacts = BuildOutput::default().with_signing_policy(self.args.signing_policy);
         for target_name in target_plan.target_names {
             let mut args = self.args.clone();
             args.build_target_name = Some(target_name.clone());
@@ -539,7 +539,7 @@ impl BuildCoordinator {
                 .await;
         }
 
-        let mut artifacts = BuildOutput::default();
+        let mut artifacts = BuildOutput::default().with_signing_policy(self.args.signing_policy);
         for target_name in target_plan.target_names {
             let mut args = self.args.clone();
             args.build_target_name = Some(target_name);

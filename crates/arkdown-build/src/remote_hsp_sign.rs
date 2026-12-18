@@ -120,7 +120,7 @@ impl RemoteHspSigner {
                 continue;
             }
             sign_backend
-                .sign_or_skip(&candidate.path, &output, Some(signing_config))
+                .sign(&candidate.path, &output, signing_config)
                 .map_err(|error| {
                     anyhow::anyhow!(
                         "SignRemoteHsp failed for {} ({}): {error}",

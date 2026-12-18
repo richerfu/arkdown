@@ -1144,3 +1144,253 @@ fn source_map_publication_reports_current_output_and_ignores_stale_destination()
     );
     assert_eq!(std::fs::read_to_string(target).unwrap(), "current");
 }
+
+#[test]
+fn signing_plan_enforces_auto_skip_and_require_policies_across_targets() {
+    use std::path::PathBuf;
+
+    use arkdown_core::*;
+
+    use crate::request::{BuildAction, BuildRequest, SigningPolicy};
+    use crate::signing::BuildSigningPlan;
+
+    let make_config = |signing_config: Option<SigningConfig>| ArkdownConfig {
+        project_root: PathBuf::from("/project"),
+        build_mode: BuildMode::Debug,
+        output_target: OutputTarget::Hap,
+        product: ProductConfig {
+            name: "default".to_string(),
+            artifact_name: None,
+            arkts_version: Default::default(),
+            bundle_name: "com.example.test".to_string(),
+            compatible_sdk_version: "12".to_string(),
+            compatible_sdk_version_stage: None,
+            target_sdk_version: None,
+            runtime_os: "HarmonyOS".to_string(),
+            signing_config,
+            build_option: BuildOption {
+                debuggable: None,
+                preload_system_so: false,
+                preload_so: vec![],
+                deduplicate_har: false,
+                enable_source_code_check: true,
+                app_with_signed_pkg: false,
+                generate_shared_tgz: None,
+                customized_har_base_package: None,
+                remove_permissions: vec![],
+                aot_compile_mode: None,
+                host_pgo: None,
+                ap_path: None,
+                abi_filters: vec![],
+                external_native_options: None,
+                har_artifact_type: HarArtifactType::Original,
+                native_lib: NativeLibOption::default(),
+                strict_mode: StrictModeConfig {
+                    case_sensitive_check: false,
+                    use_normalized_ohm_url: true,
+                    no_external_import_by_path: None,
+                    duplicate_dependency_check: false,
+                    api_compatibility_check: None,
+                },
+                ark_options: None,
+                res_options: None,
+                source_option: None,
+            },
+            version_code: None,
+            version_name: None,
+            build_version: None,
+            app_options: Default::default(),
+        },
+        modules: vec![ModuleConfig {
+            name: "entry".to_string(),
+            src_path: PathBuf::from("/project/entry"),
+            module_type: OhosModuleType::Entry,
+        }],
+        sdk_config: SdkConfig {
+            ets_loader_path: PathBuf::from("/sdk/ets-loader"),
+            es2abc_path: PathBuf::from("/sdk/es2abc"),
+            restool_path: PathBuf::from("/sdk/restool"),
+            compile_api_version: 12,
+            sdk_component_api_version: 12,
+            has_rollup_plugin: true,
+            compile_sdk_version: "6.0.0.47".to_string(),
+        },
+    };
+    let missing_signing = SigningConfig {
+        name: Some("default".into()),
+        cert_path: PathBuf::from("/nonexistent/missing.cer"),
+        key_alias: "debugKey".into(),
+        key_password: "0".repeat(32),
+        profile_path: PathBuf::from("/nonexistent/missing.p7b"),
+        sign_alg: "SHA256withECDSA".into(),
+        store_file: PathBuf::from("/nonexistent/missing.p12"),
+        store_password: "0".repeat(32),
+    };
+
+    // Auto without signingConfig -> unsigned, no error.
+    let auto_unsigned = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "hap".into(),
+            signing_policy: SigningPolicy::Auto,
+            ..Default::default()
+        },
+        &make_config(None),
+    )
+    .expect("auto without signingConfig skips signing");
+    assert!(!auto_unsigned.should_sign_packages());
+
+    // Skip with missing certificate files -> unsigned without reading certs.
+    let skip_missing = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "hap".into(),
+            signing_policy: SigningPolicy::Skip,
+            ..Default::default()
+        },
+        &make_config(Some(missing_signing.clone())),
+    )
+    .expect("skip must ignore missing signing material");
+    assert!(!skip_missing.should_sign_packages());
+
+    // Auto with configured signingConfig keeps stage-6 validation timing.
+    let auto_configured = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "hap".into(),
+            signing_policy: SigningPolicy::Auto,
+            ..Default::default()
+        },
+        &make_config(Some(missing_signing.clone())),
+    )
+    .expect("auto preserves stage-6 material check");
+    assert!(auto_configured.should_sign_packages());
+
+    // Require without signingConfig -> explicit config missing error.
+    let missing_config_err = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "hap".into(),
+            signing_policy: SigningPolicy::Require,
+            ..Default::default()
+        },
+        &make_config(None),
+    )
+    .expect_err("require without signingConfig must fail");
+    assert!(
+        format!("{missing_config_err:#}").contains("ARKDOWN_SIGNING_CONFIG_MISSING"),
+        "{missing_config_err:#}"
+    );
+
+    // Require with missing certificate files -> fail-fast material error.
+    let missing_material_err = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "app".into(),
+            signing_policy: SigningPolicy::Require,
+            ..Default::default()
+        },
+        &make_config(Some(missing_signing.clone())),
+    )
+    .expect_err("require with missing certs must fail");
+    assert!(
+        format!("{missing_material_err:#}").contains("ARKDOWN_SIGNING_MATERIAL_INVALID"),
+        "{missing_material_err:#}"
+    );
+
+    // Require on non-signable targets/actions -> explicit unsupported target error.
+    for (target, action, fast_build_app) in [
+        ("har", BuildAction::Assemble, false),
+        ("test", BuildAction::Assemble, false),
+        ("preview", BuildAction::Assemble, false),
+        ("hap", BuildAction::PrepareQuickfix, false),
+        ("hap", BuildAction::HotReloadBuild, false),
+        ("hap", BuildAction::Assemble, true),
+    ] {
+        let unsupported_err = BuildSigningPlan::resolve(
+            &BuildRequest {
+                target: target.into(),
+                action,
+                fast_build_app,
+                signing_policy: SigningPolicy::Require,
+                ..Default::default()
+            },
+            &make_config(Some(missing_signing.clone())),
+        )
+        .expect_err("require on non-signable target/action must fail");
+        assert!(
+            format!("{unsupported_err:#}").contains("ARKDOWN_SIGNING_UNSUPPORTED_TARGET"),
+            "target={target} action={action:?} fast={fast_build_app}: {unsupported_err:#}"
+        );
+    }
+
+    // Contradictory `--no-sign` + `--action sign-quickfix`.
+    let conflict_err = BuildSigningPlan::resolve(
+        &BuildRequest {
+            target: "hap".into(),
+            action: BuildAction::SignQuickfix,
+            signing_policy: SigningPolicy::Skip,
+            ..Default::default()
+        },
+        &make_config(Some(missing_signing)),
+    )
+    .expect_err("skip + sign-quickfix must conflict");
+    assert!(
+        format!("{conflict_err:#}").contains("ARKDOWN_SIGNING_POLICY_CONFLICT"),
+        "{conflict_err:#}"
+    );
+}
+
+#[test]
+fn build_output_records_distinguish_signed_unsigned_and_custom_artifact_names() {
+    use crate::coordinator::{
+        ArtifactSigningStatus, BuildArtifactKind, BuildArtifactRecord, BuildOutput,
+    };
+    use crate::request::SigningPolicy;
+
+    let root = TempDir::new().expect("artifact roots");
+    // Custom `artifactName` drops the `-signed` suffix for signed archives.
+    let signed_custom = root.path().join("custom-app.hap");
+    let unsigned_custom = root.path().join("custom-app-unsigned.hap");
+    let pack_info = root.path().join("pack.info");
+
+    let child = BuildOutput::new(vec![signed_custom.clone()])
+        .with_additional_artifacts(vec![unsigned_custom.clone(), pack_info.clone()])
+        .with_signing_policy(SigningPolicy::Require)
+        .with_artifact_records(vec![
+            BuildArtifactRecord::new(
+                signed_custom.clone(),
+                BuildArtifactKind::Hap,
+                ArtifactSigningStatus::Signed,
+                true,
+            ),
+            BuildArtifactRecord::new(
+                unsigned_custom.clone(),
+                BuildArtifactKind::Hap,
+                ArtifactSigningStatus::Unsigned,
+                false,
+            ),
+            BuildArtifactRecord::sidecar(pack_info.clone()),
+        ]);
+
+    assert!(child.has_signed_artifacts());
+    let records = child.all_artifact_records();
+    assert_eq!(records.len(), 3);
+    let signed_record = records
+        .iter()
+        .find(|record| record.path == signed_custom)
+        .expect("signed custom artifact");
+    assert_eq!(signed_record.kind, BuildArtifactKind::Hap);
+    assert_eq!(signed_record.signing, ArtifactSigningStatus::Signed);
+    assert!(signed_record.primary);
+
+    let unsigned_record = records
+        .iter()
+        .find(|record| record.path == unsigned_custom)
+        .expect("unsigned custom artifact");
+    assert_eq!(unsigned_record.signing, ArtifactSigningStatus::Unsigned);
+    assert!(!unsigned_record.primary);
+
+    // Demoting child records for APP assembly preserves signing status while clearing primary.
+    let demoted = child.demote_primary_records();
+    assert!(demoted.iter().all(|record| !record.primary));
+    assert!(demoted
+        .iter()
+        .any(|record| record.path == signed_custom
+            && record.signing == ArtifactSigningStatus::Signed));
+}

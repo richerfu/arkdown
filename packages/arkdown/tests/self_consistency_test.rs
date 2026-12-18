@@ -226,7 +226,7 @@ impl SelfConsistencyOracle {
         coverage_mode: None,
         unit_test_replace_page: None,
         fast_build_app: false,
-        enable_sign_task: false,
+        signing_policy: arkdown_build::request::SigningPolicy::Skip,
         ohos_debug_asan: false,
         ohos_enable_hwasan: false,
         ohos_enable_tsan: false,

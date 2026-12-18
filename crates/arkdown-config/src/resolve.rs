@@ -52,6 +52,9 @@ impl<'a> SigningConfigDecoder<'a> {
     }
 
     fn path(&self, configured: &str) -> PathBuf {
+        if configured.trim().is_empty() {
+            return PathBuf::new();
+        }
         let path = PathBuf::from(configured);
         if path.has_root() {
             arkdown_path::lexical_normalize(&path)
@@ -389,6 +392,20 @@ mod tests {
             project_root.join("SignFile/debug.p7b")
         );
         assert_eq!(signing.store_file, project_root.join("SignFile/debug.p12"));
+
+        let empty = RawSigningMaterial {
+            cert_path: "   ".to_string(),
+            key_alias: "debug".to_string(),
+            key_password: String::new(),
+            profile: String::new(),
+            sign_alg: "SHA256withECDSA".to_string(),
+            store_file: String::new(),
+            store_password: String::new(),
+        };
+        let empty_signing = SigningConfigDecoder::new(&project_root).decode(Some("empty"), &empty);
+        assert!(empty_signing.cert_path.as_os_str().is_empty());
+        assert!(empty_signing.profile_path.as_os_str().is_empty());
+        assert!(empty_signing.store_file.as_os_str().is_empty());
     }
 
     /// Smoke test: `load_config` on a non-existent root returns `FileNotFound`.

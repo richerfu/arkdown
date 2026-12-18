@@ -33,25 +33,21 @@ impl SignBackendRunner {
         Ok(())
     }
 
-    /// Sign using the selected build-profile entry, or preserve the unsigned
-    /// archive when signing is not configured.
-    pub fn sign_or_skip(
+    /// Validate build-profile signing configuration and material without
+    /// modifying or reading any package archive.
+    pub fn validate_config(&self, config: &SigningConfig) -> Result<(), SignError> {
+        SigningConfigMaterial::new(config)
+            .material()?
+            .validate_config()
+    }
+
+    /// Sign using the selected build-profile entry.
+    pub fn sign(
         &self,
         input: &Path,
         output: &Path,
-        config: Option<&SigningConfig>,
+        config: &SigningConfig,
     ) -> Result<(), SignError> {
-        let Some(config) = config else {
-            if input != output {
-                if let Some(parent) = output.parent() {
-                    fs_err::create_dir_all(parent)?;
-                }
-                fs_err::copy(input, output)?;
-            }
-            tracing::warn!(output = %output.display(), "no signing config; output is unsigned");
-            return Ok(());
-        };
-
         let plan = SigningConfigMaterial::new(config).plan(input, output)?;
         let completion = self.signing_completion(input, output, config);
         if let Some((store, key)) = &completion {
@@ -78,6 +74,27 @@ impl SignBackendRunner {
             }
         }
         Ok(())
+    }
+
+    /// Sign using the selected build-profile entry, or preserve the unsigned
+    /// archive when signing is not configured.
+    pub fn sign_or_skip(
+        &self,
+        input: &Path,
+        output: &Path,
+        config: Option<&SigningConfig>,
+    ) -> Result<(), SignError> {
+        let Some(config) = config else {
+            if input != output {
+                if let Some(parent) = output.parent() {
+                    fs_err::create_dir_all(parent)?;
+                }
+                fs_err::copy(input, output)?;
+            }
+            tracing::warn!(output = %output.display(), "no signing config; output is unsigned");
+            return Ok(());
+        };
+        self.sign(input, output, config)
     }
 
     /// SignUtil declares algorithm/alias/password options plus certificate,

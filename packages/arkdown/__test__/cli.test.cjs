@@ -510,3 +510,99 @@ test('package CLI accepts custom --mode names and documents app.buildModeSet in 
   assert.equal(code, 0)
   assert.match(output.stdout, /app\.buildModeSet/)
 })
+
+test('package CLI parses --sign and --no-sign and rejects conflicting flags', async () => {
+  const cli = new ArkdownPackageCli([], async () => ({ artifacts: [] }))
+
+  assert.equal(cli.parseBuildArgs([]).signingPolicy, undefined)
+  assert.deepEqual(cli.parseBuildArgs(['--no-sign']), { signingPolicy: 'skip' })
+  assert.deepEqual(cli.parseBuildArgs(['--sign']), { signingPolicy: 'require' })
+  assert.deepEqual(cli.parseBuildArgs(['--sign', '--sign']), { signingPolicy: 'require' })
+  assert.deepEqual(cli.parseBuildArgs(['--no-sign', '--no-sign']), { signingPolicy: 'skip' })
+  for (const args of [
+    ['--sign', '--no-sign'],
+    ['--no-sign', '--sign'],
+  ]) {
+    assert.throws(
+      () => cli.parseBuildArgs(args),
+      (error) => error.code === 'INVALID_ARKDOWN_CLI_OPTION' && /--sign.*--no-sign/.test(error.message),
+    )
+  }
+
+  const { output, streams } = captureOutput()
+  const code = await new ArkdownPackageCli(['build', '--help'], {}, streams).run()
+  assert.equal(code, 0)
+  assert.match(output.stdout, /--sign\b/)
+  assert.match(output.stdout, /--no-sign\b/)
+})
+
+test('build report distinguishes signed and unsigned packages including custom artifactName', async () => {
+  const signedRun = captureOutput()
+  await new ArkdownPackageCli(
+    ['build', '--sign'],
+    async (config) => {
+      assert.equal(config.signingPolicy, 'require')
+      return {
+        artifacts: ['mapping/sourceMaps.map', 'my-app-unsigned.hap', 'my-app.hap'],
+        artifactDetails: [
+          { path: 'mapping/sourceMaps.map', kind: 'sidecar', signingStatus: 'not-applicable', primary: false },
+          { path: 'my-app-unsigned.hap', kind: 'hap', signingStatus: 'unsigned', primary: false },
+          { path: 'my-app.hap', kind: 'hap', signingStatus: 'signed', primary: true },
+        ],
+        signingPolicy: 'require',
+        signed: true,
+        elapsedMs: 120,
+      }
+    },
+    signedRun.streams,
+  ).run()
+  assert.match(signedRun.output.stdout, /my-app\.hap \[signed\]\n/)
+  assert.match(signedRun.output.stdout, /my-app-unsigned\.hap \[unsigned\]\n/)
+  assert.match(signedRun.output.stdout, /mapping\/sourceMaps\.map\n/)
+  assert.match(signedRun.output.stdout, /Signing: signed\n/)
+
+  const unsignedRun = captureOutput()
+  await new ArkdownPackageCli(
+    ['build', '--no-sign'],
+    async (config) => {
+      assert.equal(config.signingPolicy, 'skip')
+      return {
+        artifacts: ['entry-default-unsigned.hap', 'pack.info'],
+        artifactDetails: [
+          { path: 'entry-default-unsigned.hap', kind: 'hap', signingStatus: 'unsigned', primary: true },
+          { path: 'pack.info', kind: 'sidecar', signingStatus: 'not-applicable', primary: false },
+        ],
+        signingPolicy: 'skip',
+        signed: false,
+        elapsedMs: 80,
+      }
+    },
+    unsignedRun.streams,
+  ).run()
+  assert.match(unsignedRun.output.stdout, /entry-default-unsigned\.hap \[unsigned\]\n/)
+  assert.match(unsignedRun.output.stdout, /pack\.info\n/)
+  assert.match(unsignedRun.output.stdout, /Signing: unsigned \(skipped via --no-sign\)\n/)
+
+  const watchRun = captureOutput()
+  await new ArkdownPackageCli(
+    ['build', '--watch', '--no-sign'],
+    async ({ onLog }) => {
+      onLog({
+        level: 'info',
+        message: 'build artifact',
+        fields: { artifact: 'entry-default-unsigned.hap', signing_status: 'unsigned', kind: 'hap', primary: true },
+      })
+      onLog({
+        level: 'info',
+        message: 'build artifact',
+        fields: { artifact: 'pack.info', signing_status: 'not-applicable', kind: 'sidecar', primary: false },
+      })
+      onLog({ level: 'info', message: 'build succeeded', fields: { elapsed_seconds: 0.5 } })
+      return { artifacts: [], elapsedMs: 500 }
+    },
+    watchRun.streams,
+  ).run()
+  assert.match(watchRun.output.stdout, /entry-default-unsigned\.hap \[unsigned\]\n/)
+  assert.match(watchRun.output.stdout, /pack\.info\n/)
+  assert.match(watchRun.output.stdout, /Signing: unsigned \(skipped via --no-sign\)\n/)
+})

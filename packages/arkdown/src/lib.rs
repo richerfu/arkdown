@@ -2395,6 +2395,12 @@ pub struct BuildConfig {
   #[napi(ts_type = "boolean | string | string[]")]
   pub skip_linter: Option<Either3<bool, String, Vec<String>>>,
   pub cache: Option<bool>,
+  /// Per-build signing policy:
+  /// - `'auto'` (default): sign when the selected product resolves a signingConfig; otherwise emit unsigned outputs.
+  /// - `'skip'`: skip all signing tasks without reading signing materials and emit unsigned outputs.
+  /// - `'require'`: require signing and fail explicitly if signingConfig or signing materials are unavailable.
+  #[napi(ts_type = "'auto' | 'skip' | 'require'")]
+  pub signing_policy: Option<String>,
   /// Node executable of the JavaScript process that owns this build. The JS
   /// service wrapper injects `process.execPath`; SDK subprocesses must not
   /// silently select a different Node version from PATH.
@@ -2406,9 +2412,28 @@ pub struct BuildConfig {
 }
 
 #[napi(object)]
+pub struct BuildArtifact {
+  pub path: String,
+  #[napi(ts_type = "'hap' | 'hsp' | 'har' | 'app' | 'hqf' | 'fast-app' | 'sidecar'")]
+  pub kind: String,
+  /// Signing status of this deliverable for the current build.
+  #[napi(ts_type = "'signed' | 'unsigned' | 'not-applicable'")]
+  pub signing_status: String,
+  /// Whether this artifact is a primary package deliverable of the current build.
+  pub primary: bool,
+}
+
+#[napi(object)]
 pub struct BuildResult {
   /// All deliverables published by this build, including unsigned/signed packages and sidecars.
   pub artifacts: Vec<String>,
+  /// Structured per-artifact metadata distinguishing signed vs unsigned deliverables.
+  pub artifact_details: Vec<BuildArtifact>,
+  /// Effective signing policy requested for this build (`'auto' | 'skip' | 'require'`).
+  #[napi(ts_type = "'auto' | 'skip' | 'require'")]
+  pub signing_policy: String,
+  /// Whether this build produced signed package outputs.
+  pub signed: bool,
   pub elapsed_ms: f64,
 }
 
@@ -2522,6 +2547,7 @@ pub fn build<'a>(
     skip_checker,
     skip_linter,
     cache,
+    signing_policy,
     node_executable,
     compile_plugin_path: _,
     hvigor_plugin_file: _,
@@ -2588,6 +2614,15 @@ pub fn build<'a>(
       }
     },
     cache: cache.unwrap_or(true),
+    signing_policy: arkdown_build::request::SigningPolicy::from_name(
+      signing_policy.as_deref().unwrap_or("auto"),
+    )
+    .ok_or_else(|| {
+      napi::Error::from_reason(format!(
+        "invalid signingPolicy '{}'; expected auto, skip, or require",
+        signing_policy.as_deref().unwrap_or("auto")
+      ))
+    })?,
     node_executable: node_executable.map(std::path::PathBuf::from),
 
     sdk_plugin_host,
@@ -2612,10 +2647,13 @@ pub fn build<'a>(
       .await
       .map_err(|e| napi::Error::from_reason(format!("{e:#}")));
       observability.flush().await?;
-      let artifacts = result?;
+      let summary = result?;
       let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
       Ok::<_, napi::Error>(BuildResult {
-        artifacts,
+        artifacts: summary.artifacts,
+        artifact_details: summary.artifact_details,
+        signing_policy: summary.signing_policy,
+        signed: summary.signed,
         elapsed_ms,
       })
     }
@@ -2664,9 +2702,17 @@ struct PackageBuildArgs {
   skip_checker: bool,
   skip_linter: arkdown_ets_checker::SkipLinter,
   cache: bool,
+  signing_policy: arkdown_build::request::SigningPolicy,
   node_executable: Option<std::path::PathBuf>,
   sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
   heap_reclaimer: Option<Arc<dyn arkdown_build::request::BuildHeapReclaimer>>,
+}
+
+struct PackageBuildSummary {
+  artifacts: Vec<String>,
+  artifact_details: Vec<BuildArtifact>,
+  signing_policy: String,
+  signed: bool,
 }
 
 async fn run_build(
@@ -2677,7 +2723,7 @@ async fn run_build(
   product: Option<String>,
   package_args: PackageBuildArgs,
   js_plugins: Vec<PackagePlugin>,
-) -> anyhow::Result<Vec<String>> {
+) -> anyhow::Result<PackageBuildSummary> {
   use arkdown_build::request::AbcBackendChoice;
   use arkdown_build::request::BuildRequest;
   let project_path = std::path::PathBuf::from(&project);
@@ -2700,7 +2746,7 @@ async fn run_build(
     coverage_mode: package_args.coverage_mode,
     unit_test_replace_page: package_args.unit_test_replace_page,
     fast_build_app: false,
-    enable_sign_task: true,
+    signing_policy: package_args.signing_policy,
     ohos_debug_asan: package_args.ohos_debug_asan,
     ohos_enable_hwasan: package_args.ohos_enable_hwasan,
     ohos_enable_tsan: package_args.ohos_enable_tsan,
@@ -2743,11 +2789,24 @@ async fn run_build(
     .execute()
     .await?;
 
-  Ok(
-    output
-      .all_artifact_paths()
-      .iter()
-      .map(|p| arkdown_path::ArtifactPathSerializer::path_to_slash_string(p))
-      .collect::<std::result::Result<Vec<_>, _>>()?,
-  )
+  let records = output.all_artifact_records();
+  let mut artifacts = Vec::with_capacity(records.len());
+  let mut artifact_details = Vec::with_capacity(records.len());
+  for record in &records {
+    let path = arkdown_path::ArtifactPathSerializer::path_to_slash_string(&record.path)?;
+    artifacts.push(path.clone());
+    artifact_details.push(BuildArtifact {
+      path,
+      kind: record.kind.as_str().to_string(),
+      signing_status: record.signing.as_str().to_string(),
+      primary: record.primary,
+    });
+  }
+
+  Ok(PackageBuildSummary {
+    artifacts,
+    artifact_details,
+    signing_policy: output.signing_policy.as_str().to_string(),
+    signed: output.has_signed_artifacts(),
+  })
 }
