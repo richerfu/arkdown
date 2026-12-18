@@ -3706,6 +3706,7 @@ fn test_transforms_entry_component_with_hvigor_route_registration() {
         module_source_file_stage: false,
         preview_mode: false,
         check_entry: false,
+        debug_line: false,
         partial_update: true,
         auto_lazy_import: false,
         auto_lazy_filter: None,
@@ -3800,6 +3801,7 @@ export struct SecureModePage {
         module_source_file_stage: false,
         preview_mode: false,
         check_entry: false,
+        debug_line: false,
         partial_update: true,
         auto_lazy_import: false,
         auto_lazy_filter: None,
@@ -3929,6 +3931,7 @@ export struct SecureModePage {
         module_source_file_stage: false,
         preview_mode: false,
         check_entry: false,
+        debug_line: false,
         partial_update: true,
         auto_lazy_import: false,
         auto_lazy_filter: None,
@@ -6380,6 +6383,7 @@ struct WidgetCard {
             module_source_file_stage: false,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             partial_update: true,
             auto_lazy_import: false,
             auto_lazy_filter: None,
@@ -6537,6 +6541,7 @@ struct ModalPage {
             module_source_file_stage: false,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             partial_update: true,
             auto_lazy_import: false,
             auto_lazy_filter: None,
@@ -7514,4 +7519,458 @@ fn printer_worker_scratch_preserves_code_and_map_across_files() {
             });
         }
     });
+}
+
+#[test]
+fn debug_line_disabled_by_default_emits_no_debug_line_calls() {
+    let src = r#"@Entry
+@Component
+struct Index {
+  @State message: string = "Hello World";
+
+  build() {
+    Row() {
+      Column() {
+        Text(this.message)
+          .fontSize(50)
+          .fontWeight(FontWeight.Bold)
+      }.width("100%")
+    }.height("100%");
+  }
+}"#;
+    let options = TransformOptions {
+        project_root: Some(PathBuf::from("/project")),
+        project_path: Some(PathBuf::from("/project/entry/src/main/ets")),
+        pkg_name: Some("entry".to_string()),
+        ..TransformOptions::default()
+    };
+    let output = TransformHarness::transform_with_options(
+        &make_source("/project/entry/src/main/ets/pages/Index.ets", src),
+        &options,
+    )
+    .expect("default debug_line=false transform");
+    assert!(
+        !output.contains(".debugLine("),
+        "debugLine must stay off by default:\n{output}"
+    );
+}
+
+#[test]
+fn debug_line_emits_exact_hvigor_locations_pkg_name_button_and_utf16_columns() {
+    // Mirrors developtools_ace_ets2bundle/compiler/src/process_component_build.ts::processDebug
+    // and createDebugLineArgs:
+    // - relative to projectRootPath with 1-based line and 1-based UTF-16 column
+    // - optional 2nd pkgName argument when non-empty
+    // - Button with label and with child block both place debugLine right after create*
+    let src = r#"@Entry
+@Component
+struct Index {
+  @State message: string = "Hello World";
+
+  build() {
+    Row() {
+      Column() {
+        Text(this.message)
+          .fontSize(50)
+        Button('label').width(80)
+        Button() {
+          /* 中文😀 */ Text('utf16')
+        }.height(40)
+      }.width("100%")
+    }.height("100%");
+  }
+}"#;
+    let options = TransformOptions {
+        project_root: Some(PathBuf::from("/project")),
+        project_path: Some(PathBuf::from("/project/entry/src/main/ets")),
+        pkg_name: Some("entry".to_string()),
+        debug_line: true,
+        ..TransformOptions::default()
+    };
+    let output = TransformHarness::transform_with_options(
+        &make_source("/project/entry/src/main/ets/pages/Index.ets", src),
+        &options,
+    )
+    .expect("debug_line=true transform");
+
+    let row_create = output.find("Row.create();").expect("Row.create");
+    let row_debug = output
+        .find(r#"Row.debugLine("entry/src/main/ets/pages/Index.ets(7:5)", "entry");"#)
+        .expect("Row.debugLine");
+    let row_height = output.find(r#"Row.height("100%");"#).expect("Row.height");
+    assert!(
+        row_create < row_debug && row_debug < row_height,
+        "Row.debugLine must appear immediately after Row.create and before attributes:\n{output}"
+    );
+
+    assert!(
+        output.contains(r#"Column.debugLine("entry/src/main/ets/pages/Index.ets(8:7)", "entry");"#),
+        "{output}"
+    );
+    let text_create = output
+        .find("Text.create(this.message);")
+        .expect("Text.create");
+    let text_debug = output
+        .find(r#"Text.debugLine("entry/src/main/ets/pages/Index.ets(9:9)", "entry");"#)
+        .expect("Text.debugLine");
+    let text_font = output.find("Text.fontSize(50);").expect("Text.fontSize");
+    assert!(
+        text_create < text_debug && text_debug < text_font,
+        "Text.debugLine must appear immediately after Text.create and before fontSize:\n{output}"
+    );
+
+    let btn_label_create = output
+        .find(r#"Button.createWithLabel('label');"#)
+        .or_else(|| output.find(r#"Button.createWithLabel("label");"#))
+        .expect("Button.createWithLabel");
+    let btn_label_debug = output
+        .find(r#"Button.debugLine("entry/src/main/ets/pages/Index.ets(11:9)", "entry");"#)
+        .expect("Button label debugLine");
+    let btn_label_width = output.find("Button.width(80);").expect("Button.width");
+    assert!(
+        btn_label_create < btn_label_debug && btn_label_debug < btn_label_width,
+        "Button label debugLine ordering:\n{output}"
+    );
+
+    let btn_child_create = output
+        .find("Button.createWithChild();")
+        .expect("Button.createWithChild");
+    let btn_child_debug = output
+        .find(r#"Button.debugLine("entry/src/main/ets/pages/Index.ets(12:9)", "entry");"#)
+        .expect("Button child debugLine");
+    let btn_child_height = output.find("Button.height(40);").expect("Button.height");
+    assert!(
+        btn_child_create < btn_child_debug && btn_child_debug < btn_child_height,
+        "Button with child must keep createWithChild before debugLine and attrs:\n{output}"
+    );
+
+    // Line 13: 10 spaces + `/* ` (3) + `中文` (2 UTF-16) + `😀` (2 UTF-16 surrogate pair) + ` */ ` (4) = 21 -> 1-based col 22
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Index.ets(13:22)", "entry");"#),
+        "UTF-16 surrogate pair column must match TypeScript getLineAndCharacterOfPosition:\n{output}"
+    );
+
+    // When pkg_name is None, omit the 2nd argument (process_component_build.ts::createDebugLineArgs).
+    let no_pkg_options = TransformOptions {
+        project_root: Some(PathBuf::from("/project")),
+        project_path: Some(PathBuf::from("/project/entry/src/main/ets")),
+        pkg_name: None,
+        debug_line: true,
+        ..TransformOptions::default()
+    };
+    let no_pkg_output = TransformHarness::transform_with_options(
+        &make_source("/project/entry/src/main/ets/pages/Index.ets", src),
+        &no_pkg_options,
+    )
+    .expect("debug_line without pkg_name");
+    assert!(
+        no_pkg_output.contains(r#"Row.debugLine("entry/src/main/ets/pages/Index.ets(7:5)");"#),
+        "{no_pkg_output}"
+    );
+}
+
+#[test]
+fn debug_line_places_tab_nav_and_item_components_after_attrs_before_reusable_initial_render() {
+    // Mirrors processTabAndNav -> createComponentCreationStatement and
+    // processItemComponent -> createItemCreation2: debugLine is emitted after
+    // mutable attributes and before `if (isInitialRender)` in @Reusable structs,
+    // while Navigation uses processNormalComponent (debugLine immediately after create).
+    let src = r#"@Reusable
+@Component
+struct ReusableLayout {
+  @State dynamicWidth: number = 100;
+
+  build() {
+    Column() {
+      Navigation() {
+        NavDestination() {
+          Text('inside')
+        }.width(this.dynamicWidth).height(40)
+      }.width(this.dynamicWidth).height(80)
+      Tabs() {
+        TabContent() {
+          Text('tab')
+        }.width(this.dynamicWidth).height(30)
+      }
+      List() {
+        ListItem() {
+          Text('lazy')
+        }.width(this.dynamicWidth)
+        ListItem('false') {
+          Text('observed')
+        }.width(this.dynamicWidth).height(20)
+      }
+      Grid() {
+        GridItem() {
+          Text('grid')
+        }.width(this.dynamicWidth).height(25)
+      }
+    }
+  }
+}"#;
+    let options = TransformOptions {
+        project_root: Some(PathBuf::from("/project")),
+        project_path: Some(PathBuf::from("/project/entry/src/main/ets")),
+        pkg_name: Some("entry".to_string()),
+        debug_line: true,
+        ..TransformOptions::default()
+    };
+    let output = TransformHarness::transform_with_options(
+        &make_source("/project/entry/src/main/ets/pages/ReusableLayout.ets", src),
+        &options,
+    )
+    .expect("reusable debug_line transform");
+
+    // Navigation: processNormalComponent -> create -> debugLine -> attrs
+    let nav_create = output
+        .find("Navigation.create(")
+        .expect("Navigation.create");
+    let nav_debug = output
+        .find(
+            r#"Navigation.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(8:7)", "entry");"#,
+        )
+        .expect("Navigation.debugLine");
+    let nav_width = output
+        .find("Navigation.width(this.dynamicWidth);")
+        .expect("Navigation.width");
+    assert!(
+        nav_create < nav_debug && nav_debug < nav_width,
+        "Navigation must emit debugLine before attributes:\n{output}"
+    );
+
+    // NavDestination: processTabAndNav -> create -> mutable attrs -> debugLine -> if (isInitialRender)
+    let nav_dest_width = output
+        .find("NavDestination.width(this.dynamicWidth);")
+        .expect("NavDestination.width");
+    let nav_dest_debug = output
+        .find(r#"NavDestination.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(9:9)", "entry");"#)
+        .expect("NavDestination.debugLine");
+    let nav_dest_height = output
+        .find("NavDestination.height(40);")
+        .expect("NavDestination.height");
+    assert!(
+        nav_dest_width < nav_dest_debug && nav_dest_debug < nav_dest_height,
+        "NavDestination must emit debugLine after mutable attrs and before immutable if(isInitialRender):\n{output}"
+    );
+
+    // TabContent: processTabAndNav -> create -> mutable attrs -> debugLine -> if (isInitialRender)
+    let tab_width = output
+        .find("TabContent.width(this.dynamicWidth);")
+        .expect("TabContent.width");
+    let tab_debug = output
+        .find(r#"TabContent.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(14:9)", "entry");"#)
+        .expect("TabContent.debugLine");
+    let tab_height = output
+        .find("TabContent.height(30);")
+        .expect("TabContent.height");
+    assert!(
+        tab_width < tab_debug && tab_debug < tab_height,
+        "TabContent must emit debugLine after mutable attrs and before immutable if(isInitialRender):\n{output}"
+    );
+
+    // Lazy ListItem: createItemCreation2 -> create -> attrs -> debugLine
+    let lazy_list_debug = output
+        .find(
+            r#"ListItem.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(19:9)", "entry");"#,
+        )
+        .expect("lazy ListItem.debugLine");
+    let lazy_list_width = output
+        .find("ListItem.width(this.dynamicWidth);")
+        .expect("lazy ListItem.width");
+    assert!(
+        lazy_list_width < lazy_list_debug,
+        "lazy ListItem must emit debugLine after attrs:\n{output}"
+    );
+
+    // Observed ListItem ('false') & GridItem: createItemCreation2 -> mutable attrs -> debugLine -> if (isInitialRender)
+    let obs_list_debug = output
+        .find(
+            r#"ListItem.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(22:9)", "entry");"#,
+        )
+        .expect("observed ListItem.debugLine");
+    let obs_list_height = output
+        .find("ListItem.height(20);")
+        .expect("observed ListItem.height");
+    assert!(
+        obs_list_debug < obs_list_height,
+        "observed ListItem must emit debugLine before immutable if(isInitialRender):\n{output}"
+    );
+
+    let grid_width = output
+        .find("GridItem.width(this.dynamicWidth);")
+        .expect("GridItem.width");
+    let grid_debug = output
+        .find(
+            r#"GridItem.debugLine("entry/src/main/ets/pages/ReusableLayout.ets(27:9)", "entry");"#,
+        )
+        .expect("GridItem.debugLine");
+    let grid_height = output
+        .find("GridItem.height(25);")
+        .expect("GridItem.height");
+    assert!(
+        grid_width < grid_debug && grid_debug < grid_height,
+        "GridItem must emit debugLine after mutable attrs and before immutable if(isInitialRender):\n{output}"
+    );
+}
+
+#[test]
+fn debug_line_covers_v2_builders_control_flow_and_skips_no_debug_line_and_custom_components() {
+    // Build a temporary ets-loader fixture with Animator/ContentSlot/PageTransitionEnter/PageTransitionExit
+    // marked `"noDebugLine": true` (matching SDK components/*.json).
+    let temp_loader = tempfile::tempdir().expect("temp ets-loader");
+    let fixture_loader = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ets-loader"
+    ));
+    let components_dir = temp_loader.path().join("components");
+    std::fs::create_dir_all(&components_dir).expect("components dir");
+    std::fs::create_dir_all(temp_loader.path().join("declarations")).expect("declarations dir");
+    std::fs::create_dir_all(temp_loader.path().join("kit_configs")).expect("kit_configs dir");
+    std::fs::copy(
+        fixture_loader.join("tsconfig.json"),
+        temp_loader.path().join("tsconfig.json"),
+    )
+    .expect("copy tsconfig");
+    for entry in std::fs::read_dir(fixture_loader.join("components")).expect("read components") {
+        let entry = entry.expect("component entry");
+        std::fs::copy(entry.path(), components_dir.join(entry.file_name()))
+            .expect("copy component");
+    }
+    for (file, name) in [
+        ("animator.json", "Animator"),
+        ("content_slot.json", "ContentSlot"),
+        ("pageTransition_enter.json", "PageTransitionEnter"),
+        ("pageTransition_exit.json", "PageTransitionExit"),
+    ] {
+        std::fs::write(
+            components_dir.join(file),
+            format!(r#"{{"name":"{name}","atomic":true,"noDebugLine":true}}"#),
+        )
+        .expect("write noDebugLine component");
+    }
+    let metadata = Arc::new(
+        ComponentMetadata::from_ets_loader_path(temp_loader.path())
+            .expect("load metadata with noDebugLine components"),
+    );
+    assert!(metadata.is_no_debug_line_component("Animator"));
+    assert!(metadata.is_no_debug_line_component("ContentSlot"));
+    assert!(metadata.is_no_debug_line_component("PageTransitionEnter"));
+    assert!(metadata.is_no_debug_line_component("PageTransitionExit"));
+    assert!(!metadata.is_no_debug_line_component("Text"));
+
+    let src = r#"@Builder
+function globalCard() {
+  Text('global')
+}
+
+@Component
+struct ChildBox {
+  build() {
+    Text('child')
+  }
+}
+
+@ComponentV2
+struct V2Page {
+  @Local show: boolean = true;
+  @Local items: string[] = ['a'];
+
+  @Builder
+  memberCard() {
+    Text('member')
+  }
+
+  @LocalBuilder
+  localCard() {
+    Text('local')
+  }
+
+  build() {
+    Column() {
+      ChildBox()
+      Animator('anim')
+      ContentSlot()
+      if (this.show) {
+        Text('if-branch')
+      }
+      ForEach(this.items, (item: string) => {
+        Text(item)
+      })
+    }
+  }
+}
+
+@Component
+struct TransitionPage {
+  build() {
+    Column() {
+      Text('page')
+    }
+  }
+
+  pageTransition() {
+    PageTransitionEnter({ duration: 100 })
+    PageTransitionExit({ duration: 100 })
+  }
+}"#;
+    let options = TransformOptions {
+        project_root: Some(PathBuf::from("/project")),
+        pkg_name: Some("entry".to_string()),
+        component_metadata: metadata,
+        debug_line: true,
+        ..TransformOptions::default()
+    };
+    let output = TransformHarness::transform_with_options(
+        &make_source("/project/entry/src/main/ets/pages/Mixed.ets", src),
+        &options,
+    )
+    .expect("mixed debug_line transform");
+
+    // Emitted inside global @Builder, V1 build, V2 @Builder, V2 @LocalBuilder, V2 build, If, ForEach
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(3:3)", "entry");"#),
+        "global @Builder must emit debugLine:\n{output}"
+    );
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(9:5)", "entry");"#),
+        "V1 ChildBox build must emit debugLine:\n{output}"
+    );
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(20:5)", "entry");"#),
+        "V2 @Builder must emit debugLine:\n{output}"
+    );
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(25:5)", "entry");"#),
+        "V2 @LocalBuilder must emit debugLine:\n{output}"
+    );
+    assert!(
+        output
+            .contains(r#"Column.debugLine("entry/src/main/ets/pages/Mixed.ets(29:5)", "entry");"#),
+        "V2 build must emit debugLine:\n{output}"
+    );
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(34:9)", "entry");"#),
+        "If child must emit debugLine:\n{output}"
+    );
+    assert!(
+        output.contains(r#"Text.debugLine("entry/src/main/ets/pages/Mixed.ets(37:9)", "entry");"#),
+        "ForEach child must emit debugLine:\n{output}"
+    );
+
+    // Excluded: custom components, control flow, and noDebugLine components
+    for forbidden in [
+        "ChildBox.debugLine(",
+        "If.debugLine(",
+        "ForEach.debugLine(",
+        "Animator.debugLine(",
+        "ContentSlot.debugLine(",
+        "PageTransition.debugLine(",
+        "PageTransitionEnter.debugLine(",
+        "PageTransitionExit.debugLine(",
+    ] {
+        assert!(
+            !output.contains(forbidden),
+            "must NOT emit `{forbidden}`:\n{output}"
+        );
+    }
 }

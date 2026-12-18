@@ -1475,4 +1475,20 @@ impl SourceMapLineOffsets {
             .saturating_sub(1);
         (line as u32, offset - self.offsets[line])
     }
+
+    /// Convert a byte `offset` in `source` to `(0-based line, 0-based UTF-16 column)`
+    /// matching TypeScript's `SourceFile.getLineAndCharacterOfPosition`.
+    pub(crate) fn line_col_utf16(&self, source: &str, offset: u32) -> (u32, u32) {
+        let mut offset = (offset as usize).min(source.len());
+        while offset > 0 && !source.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        let line = self
+            .offsets
+            .partition_point(|&line_offset| (line_offset as usize) <= offset)
+            .saturating_sub(1);
+        let line_start = self.offsets[line] as usize;
+        let col = source[line_start..offset].encode_utf16().count() as u32;
+        (line as u32, col)
+    }
 }

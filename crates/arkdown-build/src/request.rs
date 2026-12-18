@@ -327,6 +327,12 @@ pub struct BuildRequest {
     /// Require the previewed page to use exactly one `@Entry`, matching the
     /// source compiler's `projectConfig.checkEntry` override.
     pub check_entry: bool,
+    /// Emit ArkUI Inspector `.debugLine(...)` calls on system components.
+    ///
+    /// Mirrors hvigor extra config `debugLine=true` (`InjectUtil.isDebugLineEnable`
+    /// -> `projectConfig.debugLine` -> `ets-loader` `projectConfig.enableDebugLine`).
+    /// Independent of debug/release build mode and defaults to `false`.
+    pub debug_line: bool,
     /// Internal Preview transform state retained by incremental rebuilds without
     /// recursively starting another watcher.
     #[doc(hidden)]

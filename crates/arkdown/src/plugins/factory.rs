@@ -1033,6 +1033,7 @@ impl<'a> PluginFactory<'a> {
         .with_entry_source_ids(entry_source_ids)
         .with_preview_mode(self.plan.preview_mode)
         .with_check_entry(self.plan.check_entry)
+        .with_debug_line(self.plan.debug_line)
         .with_navigation_routes(self.input.navigation_routes)
         .with_checker_mode(self.input.checker_mode)
         .with_should_emit_js(self.plan.should_emit_js)
@@ -1349,6 +1350,7 @@ mod tests {
             output_target: OutputTarget::Hap,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             shim_missing_exports_override: None,
             treeshake_override: None,
             context_override: None,

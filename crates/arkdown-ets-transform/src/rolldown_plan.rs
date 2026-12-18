@@ -73,6 +73,7 @@ pub struct RolldownEtsTransformPlan {
     navigation_routes: NavigationRouteMap,
     preview_mode: bool,
     check_entry: bool,
+    debug_line: bool,
     pub checker_mode: CheckerMode,
     pub should_emit_js: bool,
     /// `arkOptions.tscConfig.targetESVersion` selected by the latest SDK
@@ -138,6 +139,7 @@ impl RolldownEtsTransformPlan {
             navigation_routes: NavigationRouteMap::default(),
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             checker_mode: CheckerMode::Oxc,
             should_emit_js: false,
             tsc_target: ArkTscTarget::default(),
@@ -276,6 +278,11 @@ impl RolldownEtsTransformPlan {
         self
     }
 
+    pub fn with_debug_line(mut self, debug_line: bool) -> Self {
+        self.debug_line = debug_line;
+        self
+    }
+
     /// Attach router-map metadata prepared by the coordinator before Rolldown
     /// starts. This preserves the SDK `createNavigationInit` lifecycle without
     /// allowing transform hooks to read profile artifacts.
@@ -319,11 +326,15 @@ impl RolldownEtsTransformPlan {
                 || self.entry_source_ids.contains(normalized.as_ref()),
             preview_mode: self.preview_mode,
             check_entry: self.check_entry,
+            debug_line: self.debug_line,
             partial_update: true,
             checker_mode: self.checker_mode,
             auto_lazy_import: self.auto_lazy_import,
             auto_lazy_filter: self.auto_lazy_filter.clone(),
-            pkg_name: self.pkg_name.clone(),
+            pkg_name: self
+                .sources
+                .owning_package_name(Path::new(id))
+                .or_else(|| self.pkg_name.clone()),
             expand_import_path: self.expand_import_path.clone(),
             hsp_har_package_names: self.hsp_har_package_names.clone(),
             module_source_file_stage: true,
@@ -3262,6 +3273,67 @@ class Service {
         assert!(
             plan.transform_options_for(id.to_str().unwrap())
                 .entry_source
+        );
+    }
+
+    #[test]
+    fn debug_line_resolves_per_file_pkg_name_for_dependency_har_and_entry_module() {
+        let project_root = PathBuf::from("/project");
+        let entry_file = project_root.join("entry/src/main/ets/pages/Index.ets");
+        let har_root = project_root.join("oh_modules/@scope/har");
+        let har_file = har_root.join("src/main/ets/Widget.ets");
+        let src = "@Component\nstruct Sample {\n  build() {\n    Text('hi')\n  }\n}\n";
+
+        let sources = TransformSourceSnapshot::new(
+            [
+                (entry_file.clone(), Arc::from(src)),
+                (har_file.clone(), Arc::from(src)),
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .with_package_roots(FxHashMap::from_iter([(
+            "@scope/har".to_string(),
+            har_root.clone(),
+        )]));
+
+        let plan = RolldownEtsTransformPlan::new(
+            "com.example.app",
+            "entry",
+            project_root.clone(),
+            project_root.join("entry/src/main/ets"),
+            vec![("entry".to_string(), project_root.join("entry"))],
+            12,
+            FxHashMap::default(),
+            transform::component_meta::ComponentMetadata::default(),
+            sources,
+        )
+        .with_auto_lazy_import(false, None, Some("entry".to_string()))
+        .with_debug_line(true);
+
+        let transformer = RolldownEtsTransformer::new(Arc::new(plan));
+        let entry_out = transformer
+            .compile_transform(src, entry_file.to_str().unwrap())
+            .expect("entry transform")
+            .expect("entry output");
+        assert!(
+            entry_out
+                .code
+                .contains(r#"Text.debugLine("entry/src/main/ets/pages/Index.ets(4:5)", "entry");"#),
+            "{}",
+            entry_out.code
+        );
+
+        let har_out = transformer
+            .compile_transform(src, har_file.to_str().unwrap())
+            .expect("har transform")
+            .expect("har output");
+        assert!(
+            har_out.code.contains(
+                r#"Text.debugLine("oh_modules/@scope/har/src/main/ets/Widget.ets(4:5)", "@scope/har");"#
+            ),
+            "{}",
+            har_out.code
         );
     }
 }

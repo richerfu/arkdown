@@ -41,6 +41,7 @@ impl<'a, 'b> IterationComponent<'a, 'b> {
         allocator: &'c Allocator,
         attributes: &[LeafAttribute<'_>],
         builder_methods: &FxHashSet<String>,
+        debug_line_statement: Option<Statement<'c>>,
         context: &BuildContext,
     ) -> Result<Statement<'c>, BuildLoweringError> {
         let mut statements = OxcVec::new_in(&allocator);
@@ -85,7 +86,12 @@ impl<'a, 'b> IterationComponent<'a, 'b> {
             context,
         )
         .without_reusable_immutable_guard()
-        .push_statements(&mut statements, ast, allocator);
+        .push_statements_with_trailing(
+            &mut statements,
+            debug_line_statement,
+            ast,
+            allocator,
+        );
         Ok(IterationAstStatement::const_arrow_function(
             ast,
             &context.runtime_names().item_creation2,

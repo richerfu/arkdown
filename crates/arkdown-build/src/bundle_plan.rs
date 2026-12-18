@@ -260,6 +260,7 @@ impl<'a> BundlePlanBuilder<'a> {
             output_target: config.output_target.clone(),
             preview_mode: matches!(config.output_target, arkdown_core::OutputTarget::Preview),
             check_entry: false,
+            debug_line: false,
             shim_missing_exports_override: custom_config.and_then(|c| c.shim_missing_exports),
             treeshake_override: custom_config.and_then(|c| c.treeshake),
             context_override: custom_config.and_then(|c| c.context.clone()),

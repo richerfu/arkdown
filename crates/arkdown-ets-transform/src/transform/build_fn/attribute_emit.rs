@@ -314,6 +314,19 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
         ast: &AstBuilder<'b>,
         allocator: &'b Allocator,
     ) {
+        self.push_statements_with_trailing(stmts, None, ast, allocator);
+    }
+
+    /// Emit component attributes, inserting `trailing` (used by `processTabAndNav`
+    /// and `createItemCreation2` for `debugLine`) after mutable attributes and
+    /// before the reusable `if (isInitialRender)` block.
+    pub(super) fn push_statements_with_trailing<'b>(
+        &self,
+        stmts: &mut OxcVec<'b, Statement<'b>>,
+        trailing: Option<Statement<'b>>,
+        ast: &AstBuilder<'b>,
+        allocator: &'b Allocator,
+    ) {
         if self
             .attrs
             .iter()
@@ -371,6 +384,9 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
                 &mut animation_segment,
                 allocator,
             );
+            if let Some(trailing) = trailing {
+                stmts.push(trailing);
+            }
             return;
         }
         let mut immutable_stmts = OxcVec::new_in(&allocator);
@@ -402,6 +418,9 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
             } else {
                 stmts.push(statement);
             }
+        }
+        if let Some(trailing) = trailing {
+            stmts.push(trailing);
         }
         if !immutable_stmts.is_empty() {
             stmts.push(Statement::new_if_statement(
@@ -1973,6 +1992,36 @@ impl ComponentCallStatementEmitter {
             arguments,
             component_span,
             SPAN,
+        )
+    }
+
+    pub(super) fn debug_line<'b>(
+        ast: &AstBuilder<'b>,
+        component_name: &str,
+        debug_info: &str,
+        pkg_name: Option<&str>,
+        runtime_names: &ArkuiRuntimeNames,
+    ) -> Statement<'b> {
+        let mut arguments = OxcVec::with_capacity_in(if pkg_name.is_some() { 2 } else { 1 }, ast);
+        arguments.push(Argument::from(Expression::new_string_literal(
+            SPAN,
+            ast.allocator().alloc_str(debug_info),
+            None,
+            ast,
+        )));
+        if let Some(pkg_name) = pkg_name {
+            arguments.push(Argument::from(Expression::new_string_literal(
+                SPAN,
+                ast.allocator().alloc_str(pkg_name),
+                None,
+                ast,
+            )));
+        }
+        Self::raw_call(
+            ast,
+            component_name,
+            &runtime_names.method_debug_line,
+            arguments,
         )
     }
 

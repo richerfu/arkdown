@@ -21,7 +21,7 @@ use oxc_span::{Span, SPAN};
 
 use crate::transform::build_fn::{
     BuildBodyInfo, BuildBodyPlan, BuildBodySharedInputs, CustomComponentUpdateProps,
-    StylesMethodInfo,
+    DebugLineOptions, StylesMethodInfo,
 };
 use crate::transform::component::{
     BuilderMethodKind, ComponentRuntimeOptions, GlobalReusePoolConfig,
@@ -187,6 +187,7 @@ pub(super) struct ComponentV2Lowerer<'a, 'b> {
     has_local_builder_in_file: bool,
     simple_type_context: &'a SimpleTypeContext,
     api_version: u32,
+    debug_line: DebugLineOptions,
 }
 
 impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
@@ -213,6 +214,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
         has_local_builder_in_file: bool,
         simple_type_context: &'a SimpleTypeContext,
         api_version: u32,
+        debug_line: DebugLineOptions,
     ) -> Self {
         Self {
             stmt,
@@ -236,6 +238,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
             has_local_builder_in_file,
             simple_type_context,
             api_version,
+            debug_line,
         }
     }
 
@@ -313,6 +316,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
                         self.is_reusable_v2(),
                     )
                     .with_xcomponent_module_identity(self.bundle_name, self.module_name)
+                    .with_debug_line(self.debug_line.clone())
                     .with_shared_extend_attributes(Arc::clone(&self.extend_attributes))
                     .with_type_facts(self.simple_type_context.file_facts(), self.api_version)
                     .with_shared_regular_attribute_properties(Arc::clone(
@@ -373,6 +377,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
                         }
                     }
                     .with_xcomponent_module_identity(self.bundle_name, self.module_name)
+                    .with_debug_line(self.debug_line.clone())
                     .with_shared_extend_attributes(Arc::clone(&self.extend_attributes))
                     .with_type_facts(self.simple_type_context.file_facts(), self.api_version)
                     .with_shared_regular_attribute_properties(Arc::clone(

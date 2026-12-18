@@ -29,6 +29,7 @@ use sdk_semantics::SdkArkUiSemanticSnapshot;
 pub struct ComponentMetadata {
     arkts_parser: ArkTsParserConfig,
     atomic_components: FxHashSet<String>,
+    no_debug_line_components: FxHashSet<String>,
     single_child_components: FxHashSet<String>,
     specific_child_components: FxHashMap<String, Vec<String>>,
     specific_parent_components: FxHashMap<String, Vec<String>>,
@@ -104,6 +105,10 @@ impl ComponentMetadata {
 
     pub(crate) fn is_atomic_component(&self, name: &str) -> bool {
         self.atomic_components.contains(name)
+    }
+
+    pub fn is_no_debug_line_component(&self, name: &str) -> bool {
+        self.no_debug_line_components.contains(name)
     }
 
     pub(crate) fn is_single_child_component(&self, name: &str) -> bool {
@@ -333,6 +338,7 @@ pub struct ArkuiRuntimeNames {
     pub method_create_recycle: String,
     pub method_render: String,
     pub method_pop: String,
+    pub method_debug_line: String,
     pub method_bind: String,
     pub component_context: String,
     pub component_common: String,
@@ -449,6 +455,23 @@ impl ArkuiRuntimeComponentKind {
     pub fn is_gesture_group(self) -> bool {
         matches!(self, Self::GestureGroup)
     }
+
+    /// Mirrors `process_component_build.ts::processInnerComponent`: item
+    /// components (`createItemCreation2`) and `TabContent`/`NavDestination`
+    /// (`processTabAndNav` -> `createComponentCreationStatement`) emit
+    /// `debugLine` after mutable attributes and before `if (isInitialRender)`,
+    /// whereas normal components (`processNormalComponent`) emit it immediately
+    /// after `create`.
+    pub fn places_debug_line_after_attrs(self) -> bool {
+        matches!(
+            self,
+            Self::ListItem
+                | Self::GridItem
+                | Self::ArcListItem
+                | Self::TabContent
+                | Self::NavDestination
+        )
+    }
 }
 
 impl Default for ArkuiRuntimeNames {
@@ -485,6 +508,7 @@ impl Default for ArkuiRuntimeNames {
             method_create_recycle: "createRecycle".to_string(),
             method_render: "render".to_string(),
             method_pop: "pop".to_string(),
+            method_debug_line: "debugLine".to_string(),
             method_bind: "bind".to_string(),
             component_context: "Context".to_string(),
             component_common: "__Common__".to_string(),
@@ -648,6 +672,7 @@ impl<'a> ComponentMetadataLoader<'a> {
         Ok(ComponentMetadata {
             arkts_parser,
             atomic_components: component_grammar.atomic,
+            no_debug_line_components: component_grammar.no_debug_line,
             single_child_components: component_grammar.single,
             specific_child_components: component_grammar.children,
             specific_parent_components: component_grammar.parents,
@@ -716,6 +741,8 @@ struct SdkComponentGrammar {
     name: Option<String>,
     #[serde(default)]
     atomic: bool,
+    #[serde(default, rename = "noDebugLine")]
+    no_debug_line: bool,
     #[serde(default)]
     single: bool,
     #[serde(default)]
@@ -731,6 +758,7 @@ struct SdkComponentGrammar {
 #[derive(Default)]
 struct SdkComponentGrammarInventory {
     atomic: FxHashSet<String>,
+    no_debug_line: FxHashSet<String>,
     single: FxHashSet<String>,
     children: FxHashMap<String, Vec<String>>,
     parents: FxHashMap<String, Vec<String>>,
@@ -748,6 +776,9 @@ impl SdkComponentGrammarInventory {
         };
         if component.atomic {
             self.atomic.insert(name.clone());
+        }
+        if component.no_debug_line {
+            self.no_debug_line.insert(name.clone());
         }
         if component.single {
             self.single.insert(name.clone());
