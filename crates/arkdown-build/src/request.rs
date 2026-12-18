@@ -161,6 +161,20 @@ impl BuildAction {
         }
     }
 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Assemble => "assemble",
+            Self::HotReloadCompile => "hot-reload-compile",
+            Self::HotReloadBuild => "hot-reload-build",
+            Self::ColdReload => "cold-reload",
+            Self::PrepareQuickfix => "prepare-quickfix",
+            Self::PackageQuickfix => "package-quickfix",
+            Self::SignQuickfix => "sign-quickfix",
+            Self::AssembleQuickfix => "assemble-quickfix",
+            Self::DeviceTest => "device-test",
+        }
+    }
+
     pub fn is_hot_reload(self) -> bool {
         matches!(self, Self::HotReloadCompile | Self::HotReloadBuild)
     }
@@ -174,6 +188,41 @@ impl BuildAction {
                 | Self::SignQuickfix
                 | Self::AssembleQuickfix
         )
+    }
+}
+
+/// Per-build signing policy selected by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SigningPolicy {
+    /// Sign when the selected product resolves a signing configuration;
+    /// otherwise skip signing and emit unsigned artifacts (default behavior).
+    #[default]
+    Auto,
+    /// Skip all signing tasks without reading or validating signing material,
+    /// removing stale signed outputs and emitting unsigned packages.
+    Skip,
+    /// Require signing for this build and fail explicitly if signing is
+    /// unsupported for the target/action, no signing configuration is resolved,
+    /// or signing material is missing or invalid.
+    Require,
+}
+
+impl SigningPolicy {
+    pub fn from_name(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "skip" => Some(Self::Skip),
+            "require" => Some(Self::Require),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Skip => "skip",
+            Self::Require => "require",
+        }
     }
 }
 
@@ -210,9 +259,9 @@ pub struct BuildRequest {
     /// `intermediates/fastApp/<target>/` for IDE fast deployment
     /// (hvigor `FastPackageHap`).
     pub fast_build_app: bool,
-    /// Hvigor `enableSignTask`; false keeps signing tasks in the graph but makes
-    /// their actions no-op and leaves unsigned package outputs selected.
-    pub enable_sign_task: bool,
+    /// Per-build signing policy (`auto` default, `skip` for `--no-sign`,
+    /// `require` for `--sign`).
+    pub signing_policy: SigningPolicy,
     /// Build mode name: `debug`, `release`, `test`, or a custom mode declared in `app.buildModeSet`.
     pub mode: String,
     /// Hook performance analysis level. Only `verbose` and `trace` enable

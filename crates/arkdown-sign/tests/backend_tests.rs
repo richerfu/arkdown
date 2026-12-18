@@ -110,6 +110,101 @@ fn build_profile_adapter_uses_published_sha384_backend_for_in_place_signing() {
     assert_eq!(verification.signing_block_version, Some(3));
 }
 
+#[test]
+fn validate_config_and_sign_handle_valid_missing_empty_and_deleted_cache_outputs() {
+    let temporary = tempfile::tempdir().expect("temporary signing fixture");
+    let application_path = temporary.path().join("entry-default-unsigned.hap");
+    write_unsigned_application(&application_path);
+
+    let fixture_keystore_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("test.p12");
+    let keystore = fs_err::read(&fixture_keystore_path).expect("read PKCS#12 fixture");
+    let signing_key = SigningKey::from_pkcs12(&keystore, "test123", "1", "test123")
+        .expect("load PKCS#12 fixture through published hapsigner");
+    let keystore_path = temporary.path().join("test.p12");
+    fs_err::write(&keystore_path, &keystore).expect("copy PKCS#12 beside DevEco material");
+    let certificate_path = temporary.path().join("application.cer");
+    fs_err::write(&certificate_path, &signing_key.cert_chain[0])
+        .expect("write application certificate");
+    let profile = DevelopmentMaterialBuilder::new(DevelopmentProfileOptions {
+        bundle_name: "com.example.arkdown.signing".into(),
+        ..DevelopmentProfileOptions::default()
+    })
+    .build()
+    .expect("create valid signed profile");
+    let profile_path = temporary.path().join("profile.p7b");
+    fs_err::write(&profile_path, profile.signed_profile()).expect("write signed profile");
+    let encrypted_password = write_deveco_password_material(temporary.path(), "test123");
+
+    let valid_config = SigningConfig {
+        name: Some("default".into()),
+        cert_path: certificate_path,
+        key_alias: "1".into(),
+        key_password: encrypted_password.clone(),
+        profile_path,
+        sign_alg: "SHA384withRSA/PSS".into(),
+        store_file: keystore_path,
+        store_password: encrypted_password,
+    };
+
+    let runner =
+        SignBackendRunner::new().with_cache_directory(Some(temporary.path().join("cache")));
+    runner
+        .validate_config(&valid_config)
+        .expect("valid signing configuration must pass preflight validation");
+
+    let mut missing_cert = valid_config.clone();
+    missing_cert.cert_path = temporary.path().join("missing.cer");
+    let missing_err = runner
+        .validate_config(&missing_cert)
+        .expect_err("missing certificate must fail validation")
+        .to_string();
+    assert!(
+        missing_err.contains("signing certificate is not a file"),
+        "{missing_err}"
+    );
+
+    let mut empty_cert = valid_config.clone();
+    empty_cert.cert_path = std::path::PathBuf::new();
+    let empty_err = runner
+        .validate_config(&empty_cert)
+        .expect_err("empty certificate path must fail validation")
+        .to_string();
+    assert!(
+        empty_err.contains("signing certificate path is empty"),
+        "{empty_err}"
+    );
+
+    let signed_output = temporary.path().join("entry-default-signed.hap");
+    runner
+        .sign(&application_path, &signed_output, &valid_config)
+        .expect("sign unsigned archive");
+    assert!(signed_output.is_file());
+
+    // Simulate a `--no-sign` run deleting the signed artifact; a subsequent
+    // `--sign` run must miss cache and regenerate a valid signed archive.
+    fs_err::remove_file(&signed_output).expect("remove stale signed archive");
+    runner
+        .sign(&application_path, &signed_output, &valid_config)
+        .expect("re-sign after stale output deletion");
+    ApplicationVerifier::new(&fs_err::read(&signed_output).unwrap())
+        .verify(InputFormat::Zip)
+        .expect("re-signed output must verify");
+
+    // Removing DevEco password material must fail validation explicitly.
+    fs_err::remove_dir_all(temporary.path().join("material")).expect("remove password material");
+    let material_err = runner
+        .validate_config(&valid_config)
+        .expect_err("missing DevEco password material must fail validation")
+        .to_string();
+    assert!(
+        material_err.contains("DevEco signing material"),
+        "{material_err}"
+    );
+}
+
 fn write_deveco_password_material(root: &Path, password: &str) -> String {
     const COMPONENT: [u8; 16] = [
         49, 243, 9, 115, 214, 175, 91, 184, 211, 190, 177, 88, 101, 131, 192, 119,

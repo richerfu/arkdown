@@ -111,12 +111,23 @@ impl SigningMaterial {
         }
     }
 
+    pub(crate) fn validate_config(&self) -> Result<(), SignError> {
+        SigningAlgorithm::from_str(&self.sign_alg)?;
+        self.validate_paths()?;
+        self.store_password.resolve()?;
+        self.key_password.resolve()?;
+        Ok(())
+    }
+
     pub(crate) fn validate_paths(&self) -> Result<(), SignError> {
         for (label, path) in [
             ("keystore", &self.keystore_path),
             ("profile", &self.profile_path),
             ("certificate", &self.cert_path),
         ] {
+            if path.as_os_str().is_empty() {
+                return Err(SignError::Config(format!("signing {label} path is empty")));
+            }
             if !path.is_file() {
                 return Err(SignError::Config(format!(
                     "signing {label} is not a file: {}",

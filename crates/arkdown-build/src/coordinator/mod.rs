@@ -158,7 +158,7 @@ mod package_sign_stage;
 // ---------------------------------------------------------------------------
 
 mod output;
-pub use output::BuildOutput;
+pub use output::{ArtifactSigningStatus, BuildArtifactKind, BuildArtifactRecord, BuildOutput};
 
 type ModuleBuildRecord = (
     ModuleConfig,
@@ -2387,19 +2387,47 @@ impl PackageSignHarPlan {
         config: &ArkdownConfig,
         loader_json: &LoaderJson,
         session: &BuildSession,
-    ) -> Option<Self> {
-        if !args.hvigor_properties.daemon
-            || !args.hvigor_properties.sign_har
-            || loader_json.package_manager_type != "ohpm"
-            || config.product.signing_config.is_none()
-            || config.sdk_config.compile_api_version < 12
-            || parse_api_version(&config.product.compatible_sdk_version).unwrap_or_default() < 12
-            || !arkdown_core::is_harmony_os(&config.product.runtime_os)
-        {
-            return None;
+    ) -> Result<Option<Self>> {
+        if args.signing_policy == crate::request::SigningPolicy::Skip {
+            return Ok(None);
         }
-        let sdk_sign_tool = session.sdk.tool_path(SdkToolKind::SdkSignToolFull)?.path;
-        sdk_sign_tool.is_file().then_some(Self { sdk_sign_tool })
+        let supports_har_signing = args.hvigor_properties.daemon
+            && args.hvigor_properties.sign_har
+            && loader_json.package_manager_type == "ohpm"
+            && config.sdk_config.compile_api_version >= 12
+            && parse_api_version(&config.product.compatible_sdk_version).unwrap_or_default() >= 12
+            && arkdown_core::is_harmony_os(&config.product.runtime_os);
+        if !supports_har_signing {
+            if args.signing_policy == crate::request::SigningPolicy::Require {
+                anyhow::bail!(
+                    "ARKDOWN_SIGNING_UNSUPPORTED_TARGET: --sign is not supported for target 'har' unless HarmonyOS API 12+ OHPM HAR signing (ohos.sign.har with daemon) is enabled"
+                );
+            }
+            return Ok(None);
+        }
+        if config.product.signing_config.is_none() {
+            if args.signing_policy == crate::request::SigningPolicy::Require {
+                anyhow::bail!(
+                    "ARKDOWN_SIGNING_CONFIG_MISSING: --sign requires a valid signingConfig with material for product '{}' in build-profile.json5",
+                    config.product.name
+                );
+            }
+            return Ok(None);
+        }
+        let sdk_sign_tool = session
+            .sdk
+            .tool_path(SdkToolKind::SdkSignToolFull)
+            .map(|tool| tool.path)
+            .filter(|path| path.is_file());
+        match sdk_sign_tool {
+            Some(sdk_sign_tool) => Ok(Some(Self { sdk_sign_tool })),
+            None if args.signing_policy == crate::request::SigningPolicy::Require => {
+                anyhow::bail!(
+                    "ARKDOWN_SIGNING_UNSUPPORTED_TARGET: --sign for HAR requires sdk-sign-tool-full.jar in the selected HarmonyOS SDK"
+                );
+            }
+            None => Ok(None),
+        }
     }
 }
 

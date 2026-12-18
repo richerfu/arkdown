@@ -43,6 +43,7 @@ pub mod quickfix;
 mod quickfix_tests;
 pub mod remote_hsp_sign;
 pub mod request;
+pub mod signing;
 pub mod source_snapshot;
 pub mod static_arkts;
 pub mod task_cache;

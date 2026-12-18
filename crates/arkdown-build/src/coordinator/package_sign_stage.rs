@@ -7,6 +7,7 @@ pub(super) struct PackageSignStageInput<'a> {
     pub(super) args: &'a BuildRequest,
     pub(super) config: &'a ArkdownConfig,
     pub(super) session: &'a BuildSession,
+    pub(super) signing_plan: &'a crate::signing::BuildSigningPlan,
     pub(super) quickfix_version_store: &'a Option<QuickFixVersionStore>,
     pub(super) quickfix_patch_version: Option<u64>,
     pub(super) quickfix_version_advanced: &'a mut bool,
@@ -22,6 +23,7 @@ pub(super) struct PackageSignStageInput<'a> {
     pub(super) bundle_package_outs: &'a [(BundlePackageOutput,)],
     pub(super) output_paths: &'a mut Vec<PathBuf>,
     pub(super) additional_artifacts: &'a mut Vec<PathBuf>,
+    pub(super) artifact_records: &'a mut Vec<BuildArtifactRecord>,
     pub(super) start: Instant,
 }
 
@@ -34,6 +36,7 @@ impl BuildCoordinator {
             args,
             config,
             session,
+            signing_plan,
             quickfix_version_store,
             quickfix_patch_version,
             quickfix_version_advanced,
@@ -49,6 +52,7 @@ impl BuildCoordinator {
             bundle_package_outs,
             output_paths,
             additional_artifacts,
+            artifact_records,
             start,
         } = input;
 
@@ -99,7 +103,9 @@ impl BuildCoordinator {
                 })?;
             }
             progress.done();
-            return Ok(Some(BuildOutput::new(Vec::new())));
+            return Ok(Some(
+                BuildOutput::new(Vec::new()).with_signing_policy(signing_plan.policy()),
+            ));
         }
         // hvigor `FastPackageHap` (`packOptions.fastBuildApp`): skip the HAP
         // packaging and copy the compiled intermediates into
@@ -164,9 +170,25 @@ impl BuildCoordinator {
                 additional_artifacts.extend(symbols.native_lib_links);
             }
             progress.done();
+            let extra = std::mem::take(additional_artifacts);
+            let mut records = paths
+                .iter()
+                .cloned()
+                .map(|path| {
+                    BuildArtifactRecord::new(
+                        path,
+                        BuildArtifactKind::FastApp,
+                        ArtifactSigningStatus::NotApplicable,
+                        true,
+                    )
+                })
+                .collect::<Vec<_>>();
+            records.extend(extra.iter().cloned().map(BuildArtifactRecord::sidecar));
             return Ok(Some(
                 BuildOutput::new(paths)
-                    .with_additional_artifacts(std::mem::take(additional_artifacts)),
+                    .with_additional_artifacts(extra)
+                    .with_signing_policy(signing_plan.policy())
+                    .with_artifact_records(records),
             ));
         }
         for (
@@ -476,19 +498,22 @@ impl BuildCoordinator {
                     };
 
                     let mut final_hqf = unsigned_hqf.clone();
+                    let mut hqf_signed = false;
                     if quickfix_task_plan.signs() {
-                        if let Some(signing_config) = &config.product.signing_config {
-                            let signed_hqf = quickfix.signed_hqf();
-                            if signed_hqf.is_file() {
-                                fs_err::remove_file(&signed_hqf)?;
-                            }
+                        let signed_hqf = quickfix.signed_hqf();
+                        if signed_hqf.is_file() {
+                            fs_err::remove_file(&signed_hqf)?;
+                        }
+                        if signing_plan.should_sign_packages() {
+                            let signing_config = signing_plan.require_signing_config()?;
                             SignBackendRunner::new()
-                                .sign_or_skip(&unsigned_hqf, &signed_hqf, Some(signing_config))
+                                .sign(&unsigned_hqf, &signed_hqf, signing_config)
                                 .map_err(|error| anyhow::anyhow!("SignHqf failed: {error}"))?;
                             quickfix.update_signed_log().map_err(|error| {
                                 anyhow::anyhow!("SignHqf log update failed: {error}")
                             })?;
                             final_hqf = signed_hqf;
+                            hqf_signed = true;
                         }
                     }
 
@@ -504,6 +529,27 @@ impl BuildCoordinator {
                         *quickfix_version_advanced = true;
                     }
                     if final_hqf.is_file() {
+                        if hqf_signed {
+                            artifact_records.push(BuildArtifactRecord::new(
+                                final_hqf.clone(),
+                                BuildArtifactKind::Hqf,
+                                ArtifactSigningStatus::Signed,
+                                true,
+                            ));
+                            artifact_records.push(BuildArtifactRecord::new(
+                                unsigned_hqf.clone(),
+                                BuildArtifactKind::Hqf,
+                                ArtifactSigningStatus::Unsigned,
+                                false,
+                            ));
+                        } else {
+                            artifact_records.push(BuildArtifactRecord::new(
+                                final_hqf.clone(),
+                                BuildArtifactKind::Hqf,
+                                ArtifactSigningStatus::Unsigned,
+                                true,
+                            ));
+                        }
                         additional_artifacts.push(unsigned_hqf);
                         output_paths.push(final_hqf);
                     }
@@ -1112,6 +1158,12 @@ impl BuildCoordinator {
                                         packager.pack_hsp_interface_har(interface_input).map_err(
                                             |e| anyhow::anyhow!("PackageSharedHar failed: {}", e),
                                         )?;
+                                    artifact_records.push(BuildArtifactRecord::new(
+                                        interface_har.clone(),
+                                        BuildArtifactKind::Har,
+                                        ArtifactSigningStatus::Unsigned,
+                                        false,
+                                    ));
                                     additional_artifacts.push(interface_har);
                                 }
                                 tracing::info!(
@@ -1153,7 +1205,7 @@ impl BuildCoordinator {
                         .map_err(|error| anyhow::anyhow!("packing-check failed: {error}"))?;
                     let package_sign_har =
                         if matches!(module_config.output_target, OutputTarget::Har) {
-                            PackageSignHarPlan::resolve(args, config, loader_json, session)
+                            PackageSignHarPlan::resolve(args, config, loader_json, session)?
                         } else {
                             None
                         };
@@ -1161,8 +1213,13 @@ impl BuildCoordinator {
                         if matches!(module_config.output_target, OutputTarget::Har) {
                             package_sign_har.is_some()
                         } else {
-                            args.enable_sign_task && config.product.signing_config.is_some()
+                            signing_plan.should_sign_packages()
                         };
+                    let package_kind = match module_config.output_target {
+                        OutputTarget::Hsp => BuildArtifactKind::Hsp,
+                        OutputTarget::Har => BuildArtifactKind::Har,
+                        _ => BuildArtifactKind::Hap,
+                    };
                     // Hvigor SignHap/SignHsp/SignApp remove stale signed outputs even
                     // when `enableSignTask=false`, while keeping the task in the graph.
                     if !is_package_signed || package_sign_har.is_some() {
@@ -1179,6 +1236,7 @@ impl BuildCoordinator {
                             "build:before-sign",
                             format_args!("module={} artifacts={}", module.name, out.len()),
                         );
+                        let signing_config = signing_plan.require_signing_config()?;
                         let signed_paths =
                             if let Some(package_sign_har) = package_sign_har.as_ref() {
                                 let signed_path = &package_artifacts[0].signed_path;
@@ -1193,16 +1251,14 @@ impl BuildCoordinator {
                                         anyhow::anyhow!("PackageSignHar staging failed: {error}")
                                     })?;
                                 HarSignBackendRunner::new()
-                                .sign_directory(
-                                    &signing_root,
-                                    &package_sign_har.sdk_sign_tool,
-                                    config.product.signing_config.as_ref().context(
-                                        "PackageSignHar lost its resolved signing configuration",
-                                    )?,
-                                )
-                                .map_err(|error| {
-                                    anyhow::anyhow!("PackageSignHar failed: {error}")
-                                })?;
+                                    .sign_directory(
+                                        &signing_root,
+                                        &package_sign_har.sdk_sign_tool,
+                                        signing_config,
+                                    )
+                                    .map_err(|error| {
+                                        anyhow::anyhow!("PackageSignHar failed: {error}")
+                                    })?;
                                 packager
                                     .pack_signed_har_directory(&signing_root, signed_path)
                                     .map_err(|error| {
@@ -1220,11 +1276,7 @@ impl BuildCoordinator {
                                                         .join("artifacts")
                                                 }),
                                         )
-                                        .sign_or_skip(
-                                            path,
-                                            &artifact.signed_path,
-                                            config.product.signing_config.as_ref(),
-                                        )
+                                        .sign(path, &artifact.signed_path, signing_config)
                                         .map_err(|e| anyhow::anyhow!("Sign failed: {}", e))?;
                                     signed_paths.push(artifact.signed_path.clone());
                                 }
@@ -1329,6 +1381,33 @@ impl BuildCoordinator {
                             additional_artifacts.push(shared_tgz);
                         }
                     }
+                    if is_package_signed {
+                        for path in &final_paths {
+                            artifact_records.push(BuildArtifactRecord::new(
+                                path.clone(),
+                                package_kind,
+                                ArtifactSigningStatus::Signed,
+                                true,
+                            ));
+                        }
+                        for path in &out {
+                            artifact_records.push(BuildArtifactRecord::new(
+                                path.clone(),
+                                package_kind,
+                                ArtifactSigningStatus::Unsigned,
+                                false,
+                            ));
+                        }
+                    } else {
+                        for path in &out {
+                            artifact_records.push(BuildArtifactRecord::new(
+                                path.clone(),
+                                package_kind,
+                                ArtifactSigningStatus::Unsigned,
+                                true,
+                            ));
+                        }
+                    }
                     output_paths.extend(final_paths.iter().cloned());
                     additional_artifacts.extend(out);
 
@@ -1394,15 +1473,16 @@ impl BuildCoordinator {
                 "build succeeded with no output files produced"
             );
         } else {
-            let mut artifacts = output_paths
-                .iter()
-                .chain(additional_artifacts.iter())
-                .collect::<Vec<_>>();
-            artifacts.sort();
-            artifacts.dedup();
-            for path in artifacts {
+            let emitted_records = BuildOutput::new(output_paths.clone())
+                .with_additional_artifacts(additional_artifacts.clone())
+                .with_artifact_records(artifact_records.clone())
+                .all_artifact_records();
+            for record in &emitted_records {
                 tracing::info!(
-                    artifact = %ArtifactPathSerializer::path_to_slash_string(path)?,
+                    artifact = %ArtifactPathSerializer::path_to_slash_string(&record.path)?,
+                    kind = record.kind.as_str(),
+                    signing_status = record.signing.as_str(),
+                    primary = record.primary,
                     "build artifact"
                 );
             }

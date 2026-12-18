@@ -18,6 +18,7 @@ use arkdown_pack::{
     AppNormalizePlan, AppPackageMode, AppPackagePlan, AppPackageRunner, ProjectPackInfoBuilder,
     RemoteHspCollector, RemoteHspDependencyScope, StagedAppArtifacts, UnpackedAppArtifacts,
 };
+use arkdown_path::ArtifactPathSerializer;
 use arkdown_profile::{
     PrivacyProfileProcessor, ProjectPrivacyProfileInput, ProjectPrivacyProfileOutput,
 };
@@ -26,9 +27,12 @@ use arkdown_sign::SignBackendRunner;
 
 use arkdown_native::ProjectDebugSymbolCollector;
 
-use super::coordinator::{BuildCoordinator, BuildOutput};
+use super::coordinator::{
+    ArtifactSigningStatus, BuildArtifactKind, BuildArtifactRecord, BuildCoordinator, BuildOutput,
+};
 use crate::layout::ModuleBuildLayout;
 use crate::request::BuildRequest;
+use crate::signing::BuildSigningPlan;
 
 pub struct AppBuildCoordinator {
     session: Arc<BuildSession>,
@@ -68,6 +72,8 @@ impl AppBuildCoordinator {
       );
         }
 
+        let signing_plan =
+            BuildSigningPlan::resolve_without_material_check(&self.args, &self.config)?;
         let project_name = self.project_name()?;
 
         if self
@@ -86,6 +92,8 @@ impl AppBuildCoordinator {
         let mut child_artifacts = self.execute_child(OutputTarget::Hsp, "hsp").await?;
         child_artifacts.extend(self.execute_child(OutputTarget::Hap, "hap").await?);
         let mut additional_artifacts = child_artifacts.all_artifact_paths();
+        let mut artifact_records = child_artifacts.demote_primary_records();
+        let mut project_records = Vec::new();
         let mut app_artifacts = self.local_app_artifacts(child_artifacts.artifact_paths)?;
         app_artifacts.extend(self.remote_app_artifacts().await?);
 
@@ -149,7 +157,10 @@ impl AppBuildCoordinator {
             )
             .await?;
         match self.collect_project_debug_symbols().await {
-            Ok(paths) => additional_artifacts.extend(paths),
+            Ok(paths) => {
+                project_records.extend(paths.iter().cloned().map(BuildArtifactRecord::sidecar));
+                additional_artifacts.extend(paths);
+            }
             Err(error) => tracing::warn!(
               error = %format!("{error:#}"),
               "packing app-symbol.zip failed"
@@ -157,18 +168,75 @@ impl AppBuildCoordinator {
         }
         drop(staged);
 
-        additional_artifacts.extend(
-            self.sign_packages_from_app(&package_runner, &output_layout)
-                .await?,
-        );
+        if let Some(all_unsigned_app) = self
+            .sign_packages_from_app(&package_runner, &output_layout, &signing_plan)
+            .await?
+        {
+            project_records.push(BuildArtifactRecord::new(
+                all_unsigned_app.clone(),
+                BuildArtifactKind::App,
+                ArtifactSigningStatus::Unsigned,
+                false,
+            ));
+            additional_artifacts.push(all_unsigned_app);
+        }
 
-        let final_apps = self.sign_apps(&output_layout).await?;
-        additional_artifacts.push(output_layout.unsigned_app());
-        additional_artifacts.push(output_layout.pack_info());
-        additional_artifacts.extend(privacy_profile.map(|output| output.processed_path));
-        additional_artifacts.extend(pack_res_path);
+        let (final_apps, app_signed) = self.sign_apps(&output_layout, &signing_plan).await?;
+        let unsigned_app = output_layout.unsigned_app();
+        if app_signed {
+            for signed_app in &final_apps {
+                project_records.push(BuildArtifactRecord::new(
+                    signed_app.clone(),
+                    BuildArtifactKind::App,
+                    ArtifactSigningStatus::Signed,
+                    true,
+                ));
+            }
+            project_records.push(BuildArtifactRecord::new(
+                unsigned_app.clone(),
+                BuildArtifactKind::App,
+                ArtifactSigningStatus::Unsigned,
+                false,
+            ));
+        } else {
+            project_records.push(BuildArtifactRecord::new(
+                unsigned_app.clone(),
+                BuildArtifactKind::App,
+                ArtifactSigningStatus::Unsigned,
+                true,
+            ));
+        }
+        additional_artifacts.push(unsigned_app);
+        let pack_info = output_layout.pack_info();
+        project_records.push(BuildArtifactRecord::sidecar(pack_info.clone()));
+        additional_artifacts.push(pack_info);
+        if let Some(output) = privacy_profile {
+            project_records.push(BuildArtifactRecord::sidecar(output.processed_path.clone()));
+            additional_artifacts.push(output.processed_path);
+        }
+        if let Some(pack_res) = pack_res_path {
+            project_records.push(BuildArtifactRecord::sidecar(pack_res.clone()));
+            additional_artifacts.push(pack_res);
+        }
 
-        Ok(BuildOutput::new(final_apps).with_additional_artifacts(additional_artifacts))
+        let emitted_project_records = BuildOutput::default()
+            .with_artifact_records(project_records.clone())
+            .all_artifact_records();
+        for record in &emitted_project_records {
+            tracing::info!(
+                artifact = %ArtifactPathSerializer::path_to_slash_string(&record.path)?,
+                kind = record.kind.as_str(),
+                signing_status = record.signing.as_str(),
+                primary = record.primary,
+                "build artifact"
+            );
+        }
+        artifact_records.extend(project_records);
+
+        Ok(BuildOutput::new(final_apps)
+            .with_additional_artifacts(additional_artifacts)
+            .with_signing_policy(signing_plan.policy())
+            .with_artifact_records(artifact_records))
     }
 
     async fn execute_child(
@@ -304,8 +372,16 @@ impl AppBuildCoordinator {
         let Some(extension) = artifact.extension().and_then(OsStr::to_str) else {
             return artifact.to_path_buf();
         };
+        let unsigned_suffix = format!("-unsigned.{extension}");
+        if file_name.ends_with(&unsigned_suffix) {
+            return artifact.to_path_buf();
+        }
         let signed_suffix = format!("-signed.{extension}");
-        let Some(stem) = file_name.strip_suffix(&signed_suffix) else {
+        let stem = if let Some(stem) = file_name.strip_suffix(&signed_suffix) {
+            stem
+        } else if let Some(stem) = file_name.strip_suffix(&format!(".{extension}")) {
+            stem
+        } else {
             return artifact.to_path_buf();
         };
         let unsigned = artifact.with_file_name(format!("{stem}-unsigned.{extension}"));
@@ -467,6 +543,7 @@ impl AppBuildCoordinator {
         &self,
         runner: &AppPackageRunner,
         output_layout: &AppProjectOutputLayout<'_>,
+        signing_plan: &BuildSigningPlan,
     ) -> Result<Option<PathBuf>> {
         for stale in [
             output_layout.all_unsigned_app(),
@@ -476,12 +553,10 @@ impl AppBuildCoordinator {
                 fs_err::remove_file(stale)?;
             }
         }
-        if !self.args.enable_sign_task {
+        if !signing_plan.should_sign_packages() {
             return Ok(None);
         }
-        let Some(signing_config) = self.config.product.signing_config.clone() else {
-            return Ok(None);
-        };
+        let signing_config = signing_plan.require_signing_config()?.clone();
         if !self.config.product.build_option.app_with_signed_pkg {
             return Ok(None);
         }
@@ -558,7 +633,7 @@ impl AppBuildCoordinator {
                         .file_name()
                         .context("embedded APP package has no filename")?;
                     let output = signed_dir.join(file_name);
-                    SignBackendRunner::new().sign_or_skip(input, &output, Some(&config))?;
+                    SignBackendRunner::new().sign(input, &output, &config)?;
                     Ok(output)
                 })
                 .collect::<Result<Vec<_>>>()
@@ -570,7 +645,11 @@ impl AppBuildCoordinator {
         Ok((signed[..hap_count].to_vec(), signed[hap_count..].to_vec()))
     }
 
-    async fn sign_apps(&self, output_layout: &AppProjectOutputLayout<'_>) -> Result<Vec<PathBuf>> {
+    async fn sign_apps(
+        &self,
+        output_layout: &AppProjectOutputLayout<'_>,
+        signing_plan: &BuildSigningPlan,
+    ) -> Result<(Vec<PathBuf>, bool)> {
         let unsigned = output_layout.unsigned_app();
         if !unsigned.is_file() {
             anyhow::bail!("PackageApp output is missing: {}", unsigned.display());
@@ -580,22 +659,16 @@ impl AppBuildCoordinator {
                 fs_err::remove_file(stale)?;
             }
         }
-        if !self.args.enable_sign_task {
-            return Ok(vec![unsigned]);
+        if !signing_plan.should_sign_packages() {
+            return Ok((vec![unsigned], false));
         }
-        let Some(signing_config) = self.config.product.signing_config.clone() else {
-            return Ok(vec![unsigned]);
-        };
+        let signing_config = signing_plan.require_signing_config()?.clone();
         let signed = output_layout.signed_app();
         let worker_unsigned = unsigned.clone();
         let worker_signed = signed.clone();
         let normal_signing_config = signing_config.clone();
         crate::service::BuildService::spawn_blocking(move || {
-            SignBackendRunner::new().sign_or_skip(
-                &worker_unsigned,
-                &worker_signed,
-                Some(&normal_signing_config),
-            )
+            SignBackendRunner::new().sign(&worker_unsigned, &worker_signed, &normal_signing_config)
         })
         .await
         .context("SignApp worker failed")??;
@@ -613,17 +686,13 @@ impl AppBuildCoordinator {
             let worker_unsigned = all_unsigned;
             let worker_signed = all_signed.clone();
             crate::service::BuildService::spawn_blocking(move || {
-                SignBackendRunner::new().sign_or_skip(
-                    &worker_unsigned,
-                    &worker_signed,
-                    Some(&worker_config),
-                )
+                SignBackendRunner::new().sign(&worker_unsigned, &worker_signed, &worker_config)
             })
             .await
             .context("SignApp all-package worker failed")??;
             outputs.push(all_signed);
         }
-        Ok(outputs)
+        Ok((outputs, true))
     }
 
     fn project_name(&self) -> Result<String> {

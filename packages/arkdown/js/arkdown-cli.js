@@ -210,6 +210,8 @@ class JsCliArgumentParser {
 
   build() {
     const config = {}
+    let hasSign = false
+    let hasNoSign = false
     for (let index = 0; index < this.args.length; index += 1) {
       const option = this.args[index]
       if (option === '--help' || option === '-h') continue
@@ -260,7 +262,22 @@ class JsCliArgumentParser {
         config.cache = false
         continue
       }
+      if (option === '--sign') {
+        hasSign = true
+        config.signingPolicy = 'require'
+        continue
+      }
+      if (option === '--no-sign') {
+        hasNoSign = true
+        config.signingPolicy = 'skip'
+        continue
+      }
       this.unknown(option)
+    }
+    if (hasSign && hasNoSign) {
+      const error = new Error('--sign and --no-sign cannot be used together')
+      error.code = 'INVALID_ARKDOWN_CLI_OPTION'
+      throw error
     }
     this.oneOf(config, 'analyze', ['normal', 'default', 'verbose', 'false', 'trace'])
     this.oneOf(config, 'logLevel', ['debug', 'info', 'warn', 'error', 'silent'])
@@ -393,6 +410,7 @@ function writeStderr(message) {
 class BuildCliReporter {
   constructor(config, output = {}) {
     this.level = config.logLevel ?? 'info'
+    this.signingPolicy = config.signingPolicy
     this.watch = config.watch || config.preview || ['hot-reload-compile', 'hot-reload-build'].includes(config.action)
     this.stdout = output.stdout ?? process.stdout
     this.stderr = output.stderr ?? process.stderr
@@ -405,7 +423,7 @@ class BuildCliReporter {
       config.clearScreen !== false,
     )
     this.started = performance.now()
-    this.artifacts = new Set()
+    this.artifacts = new Map()
   }
 
   enabled(level) {
@@ -495,7 +513,17 @@ class BuildCliReporter {
       return
     }
     if (log.message === 'build artifact') {
-      if (this.watch) this.artifacts.add(fields.artifact)
+      if (this.watch && fields.artifact) {
+        const previous = this.artifacts.get(fields.artifact)
+        const signingStatus =
+          fields.signing_status && fields.signing_status !== 'not-applicable'
+            ? fields.signing_status
+            : previous?.signingStatus
+        this.artifacts.set(fields.artifact, {
+          path: fields.artifact,
+          signingStatus,
+        })
+      }
       return
     }
     if (log.message === 'watch rebuild started' || log.message === 'watch rebuild failed') {
@@ -505,7 +533,19 @@ class BuildCliReporter {
     // Watch renders a summary after all artifacts for the completed cycle arrive.
     if (log.message === 'build succeeded' || log.message === 'build succeeded with no output files produced') {
       if (this.watch) {
-        this.summary([...this.artifacts], fields.elapsed_seconds * 1000)
+        const entries = [...this.artifacts.values()]
+        const hasStatus = entries.some((entry) => entry.signingStatus)
+        this.summary(
+          entries.map((entry) => entry.path),
+          fields.elapsed_seconds * 1000,
+          hasStatus
+            ? {
+                artifactDetails: entries,
+                signed: entries.some((entry) => entry.signingStatus === 'signed'),
+                signingPolicy: this.signingPolicy,
+              }
+            : {},
+        )
         this.artifacts.clear()
       }
       return
@@ -522,19 +562,44 @@ class BuildCliReporter {
   }
 
   finish(result) {
-    this.summary(result.artifacts ?? [], result.elapsedMs ?? performance.now() - this.started)
+    this.summary(result.artifacts ?? [], result.elapsedMs ?? performance.now() - this.started, {
+      artifactDetails: result.artifactDetails,
+      signed: result.signed,
+      signingPolicy: result.signingPolicy,
+    })
   }
 
   highlight(style, value) {
     return this.stdoutColors.format(style, this.stdoutColors.format('bold', value))
   }
 
-  summary(artifacts, elapsedMs) {
+  summary(artifacts, elapsedMs, metadata = {}) {
     this.stopProgress()
+    const statusByPath = new Map()
+    if (Array.isArray(metadata.artifactDetails)) {
+      for (const detail of metadata.artifactDetails) {
+        if (!detail?.path) continue
+        if (detail.signingStatus === 'signed' || detail.signingStatus === 'unsigned') {
+          statusByPath.set(detail.path, detail.signingStatus)
+        }
+      }
+    }
     const paths = [...new Set(artifacts)].sort()
     if (paths.length > 0) {
       this.write('info', `\n${this.highlight('info', `Build outputs (${paths.length}):`)}`)
-      for (const artifact of paths) this.write('info', `  ${this.highlight('artifact', artifact)}`)
+      for (const artifact of paths) {
+        const status = statusByPath.get(artifact)
+        const suffix = status ? ` ${this.stdoutColors.format('muted', `[${status}]`)}` : ''
+        this.write('info', `  ${this.highlight('artifact', artifact)}${suffix}`)
+      }
+    }
+    if (typeof metadata.signed === 'boolean') {
+      const signingLabel = metadata.signed
+        ? 'signed'
+        : metadata.signingPolicy === 'skip'
+          ? 'unsigned (skipped via --no-sign)'
+          : 'unsigned'
+      this.write('info', `Signing: ${this.stdoutColors.format('muted', signingLabel)}`)
     }
     this.write('info', this.highlight('success', `✓ built in ${this.duration(elapsedMs)}`))
     this.clear()
@@ -695,6 +760,12 @@ Options:
                       Load a compatible TS/JS compile-plugin module.
   --compile-plugin-path <path>
                       Load a TS/JS compile-plugin module. May be repeated.
+  --sign              Require package signing for this build and fail if signing
+                      configuration or materials are missing. Mutually exclusive
+                      with --no-sign.
+  --no-sign           Skip all signing tasks without reading signing materials,
+                      removing stale signed outputs and emitting unsigned
+                      packages. Mutually exclusive with --sign.
   --no-cache          Disable coarse build cache and ABC cache.
 
 Built-in ArkTS Linter Rules (${ARKTS_LINTER_RULES.length}):

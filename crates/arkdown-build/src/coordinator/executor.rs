@@ -45,6 +45,8 @@ impl BuildCoordinator {
         let args = &self.args;
         let config = &self.config;
         let session = &self.session;
+        let signing_plan =
+            crate::signing::BuildSigningPlan::resolve_without_material_check(args, config)?;
         let package_plugins = &self.package_plugins;
         let hot_reload_mode = args.action.is_hot_reload();
         let watch_mode =
@@ -520,7 +522,7 @@ impl BuildCoordinator {
             let project_remote_hsp_exists =
                 config.project_root.join("oh_modules").join(".hsp").is_dir();
             let module_remote_hsp_exists = module.src_path.join("oh_modules").join(".hsp").is_dir();
-            if project_remote_hsp_exists && args.enable_sign_task {
+            if project_remote_hsp_exists && signing_plan.should_sign_packages() {
                 let signer = RemoteHspSigner::new(config.clone(), session.clone());
                 let module_name = module.name.clone();
                 crate::service::BuildService::spawn_blocking(move || {
@@ -529,7 +531,9 @@ impl BuildCoordinator {
                 .await
                 .context("SignProjectRemoteHsp worker failed")??;
             }
-            if (project_remote_hsp_exists || module_remote_hsp_exists) && args.enable_sign_task {
+            if (project_remote_hsp_exists || module_remote_hsp_exists)
+                && signing_plan.should_sign_packages()
+            {
                 let signer = RemoteHspSigner::new(config.clone(), session.clone());
                 let module_name = module.name.clone();
                 crate::service::BuildService::spawn_blocking(move || {
@@ -587,7 +591,7 @@ impl BuildCoordinator {
                 module_type: &module.module_type,
                 artifact_name: module_config.product.artifact_name.as_deref(),
                 device_types,
-                is_signed: args.enable_sign_task && config.product.signing_config.is_some(),
+                is_signed: signing_plan.should_sign_packages(),
                 related_entries,
             })?;
             let native_build_option =
@@ -2232,11 +2236,13 @@ impl BuildCoordinator {
         // ── Step 6: Packaging + Signing ───────────────────────────────────
         let mut output_paths = Vec::new();
         let mut additional_artifacts = Vec::new();
+        let mut artifact_records = Vec::new();
         if let Some(output) = self
             .run_package_sign_stage(PackageSignStageInput {
                 args,
                 config,
                 session,
+                signing_plan: &signing_plan,
                 quickfix_version_store: &quickfix_version_store,
                 quickfix_patch_version,
                 quickfix_version_advanced: &mut quickfix_version_advanced,
@@ -2252,6 +2258,7 @@ impl BuildCoordinator {
                 bundle_package_outs: &bundle_package_outs,
                 output_paths: &mut output_paths,
                 additional_artifacts: &mut additional_artifacts,
+                artifact_records: &mut artifact_records,
                 start,
             })
             .await?
@@ -2279,6 +2286,9 @@ impl BuildCoordinator {
             .await?;
         }
 
-        Ok(BuildOutput::new(output_paths).with_additional_artifacts(additional_artifacts))
+        Ok(BuildOutput::new(output_paths)
+            .with_additional_artifacts(additional_artifacts)
+            .with_signing_policy(signing_plan.policy())
+            .with_artifact_records(artifact_records))
     }
 }
