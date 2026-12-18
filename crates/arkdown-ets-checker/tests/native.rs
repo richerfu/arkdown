@@ -1342,3 +1342,77 @@ fn native_disk_preprocessing_reuses_versions_and_invalidates_observed_changes() 
         "export const value: string = 'new';"
     );
 }
+
+/// Upstream `api_check_utils.ts::extractVersionRange` only returns a bounded
+/// range for hyphenated `[since start - end]` comments; open-ended single
+/// version tags like `@atomicservice [since 11]` apply across versions while
+/// missing tags and expired bounded ranges still report TS28007.
+#[test]
+fn native_checks_sdk_jsdoc_open_and_bounded_since_ranges() {
+    let project = tempfile::tempdir().unwrap();
+    let loader = project.path().join("ets-loader");
+    let sdk_path = loader.join("declarations").join("common.d.ts");
+    let source_path = project.path().join("entry.ets");
+    let mut options = NativeCompilerOptions::arkts11(project.path());
+    options.ets_loader_path = loader;
+    options.compile_sdk_version = 17;
+    options.oh_compile_mode = "moduleJson".into();
+    options.oh_bundle_type = "atomicService".into();
+    options.oh_project_root_path = project.path().to_path_buf();
+    options.oh_module_path = project.path().to_path_buf();
+    options.oh_all_module_paths = vec![sdk_path.clone()];
+
+    let declarations = r#"
+/** @atomicservice */
+declare function bareAtomic(): void;
+/** @atomicservice [since 11] */
+declare function openSinceAtomic(): void;
+/** @atomicservice [since 11 - 20] */
+declare function inRangeAtomic(): void;
+/** @atomicservice [since 11 - 11] */
+declare function expiredRangeAtomic(): void;
+/** @since 7 */
+declare function unsupportedAtomic(): void;
+/** @atomicservice [since 11] @famodelonly [since 12] */
+declare function faOpen(): void;
+/** @atomicservice [since 11] @famodelonly [since 9 - 10] */
+declare function faExpired(): void;
+"#;
+    let source = r#"
+bareAtomic();
+openSinceAtomic();
+inRangeAtomic();
+expiredRangeAtomic();
+unsupportedAtomic();
+faOpen();
+faExpired();
+"#;
+    let mut session = NativeTypeSession::start(
+        project.path(),
+        BTreeMap::from([
+            (sdk_path.clone(), Arc::from(declarations)),
+            (source_path.clone(), Arc::from(source)),
+        ]),
+        None,
+    )
+    .unwrap();
+    let program = session
+        .create_program(&[sdk_path, source_path], &options)
+        .unwrap();
+    let sdk_texts = session
+        .diagnostics(&program)
+        .unwrap()
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == 28007)
+        .map(|diagnostic| diagnostic.text)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sdk_texts,
+        vec![
+            "11706010#'expiredRangeAtomic' can't support atomicservice application.",
+            "11706010#'unsupportedAtomic' can't support atomicservice application.",
+            "11706008#This API is used only in FA Mode, but the current Mode is Stage.",
+        ]
+    );
+    drop(program);
+}

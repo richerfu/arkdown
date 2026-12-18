@@ -1,5 +1,5 @@
 {
-  "cargo_lock_sha256": "83cdb1ee5e62280c4f8ec3430664e162ae94fab0d2a23dee28cc939473b2ec58",
+  "cargo_lock_sha256": "4e8c9e024b43e325a53924e16033a7b8af4576f4334b0f81a0815db727450d6c",
   "scope": "All non-workspace packages resolved by cargo metadata --locked, including build, development, optional and platform dependencies. This is a conservative inventory, not a claim that every package is linked into every native binary.",
   "packages": [
     {
@@ -9584,7 +9584,7 @@
       "name": "tsrs_api",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9617,7 +9617,7 @@
       "name": "tsrs_api_codec",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9650,7 +9650,7 @@
       "name": "tsrs_api_transport",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9683,7 +9683,7 @@
       "name": "tsrs_ast",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9716,7 +9716,7 @@
       "name": "tsrs_astnav",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9749,7 +9749,7 @@
       "name": "tsrs_binder",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9782,7 +9782,7 @@
       "name": "tsrs_checker",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9815,7 +9815,7 @@
       "name": "tsrs_compiler",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9848,7 +9848,7 @@
       "name": "tsrs_contentmapper",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9881,7 +9881,7 @@
       "name": "tsrs_core",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9914,7 +9914,7 @@
       "name": "tsrs_declarations",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9947,7 +9947,7 @@
       "name": "tsrs_diagnostics",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -9980,7 +9980,7 @@
       "name": "tsrs_execute",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10001,7 +10001,7 @@
       "name": "tsrs_fswatch",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10022,7 +10022,7 @@
       "name": "tsrs_incremental",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10043,7 +10043,7 @@
       "name": "tsrs_ipc",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10076,7 +10076,7 @@
       "name": "tsrs_ls",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10109,7 +10109,7 @@
       "name": "tsrs_lsproto",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10142,7 +10142,7 @@
       "name": "tsrs_module",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10175,7 +10175,7 @@
       "name": "tsrs_modulespecifiers",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10208,7 +10208,7 @@
       "name": "tsrs_parser",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10241,7 +10241,7 @@
       "name": "tsrs_printer",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10274,7 +10274,7 @@
       "name": "tsrs_project",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10307,7 +10307,7 @@
       "name": "tsrs_projectutil",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10340,7 +10340,7 @@
       "name": "tsrs_pseudochecker",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10373,7 +10373,7 @@
       "name": "tsrs_scanner",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10406,7 +10406,7 @@
       "name": "tsrs_sourcemap",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10439,7 +10439,7 @@
       "name": "tsrs_spanmap",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10472,7 +10472,7 @@
       "name": "tsrs_transformers",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10505,7 +10505,7 @@
       "name": "tsrs_tsoptions",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
@@ -10538,7 +10538,7 @@
       "name": "tsrs_vfs",
       "version": "7.1.0-beta.tsrs2",
       "license": "Apache-2.0",
-      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=fd5328b12436fdc044724fcfe1cb8896351cd46a#fd5328b12436fdc044724fcfe1cb8896351cd46a",
+      "source": "git+https://github.com/ohos-rs/tsrs.git?rev=cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e#cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
       "repository": "https://github.com/oxc-project/tsrs",
       "files": [
         {
