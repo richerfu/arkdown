@@ -147,6 +147,56 @@ jobs:
           read -r -a build_dependencies <<< "$LINUX_BUILD_DEPENDENCIES"
           sudo apt-get install --no-install-recommends --yes "${build_dependencies[@]}"
 
+      - name: Ensure unzip is available on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $gitBash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+          if (-not (Test-Path -PathType Leaf $gitBash)) {
+            $gitBash = (Get-Command bash -ErrorAction Stop).Source
+          }
+
+          $findBashUnzip = {
+            (& $gitBash --noprofile --norc -c 'command -v unzip 2>/dev/null || true' | Out-String).Trim()
+          }
+
+          $resolved = & $findBashUnzip
+          if (-not $resolved) {
+            $chocoRoot = if ($env:ChocolateyInstall) { $env:ChocolateyInstall } else { 'C:\ProgramData\chocolatey' }
+            $candidates = @(
+              (Join-Path $env:ProgramFiles 'Git\usr\bin\unzip.exe'),
+              (Join-Path $env:ProgramFiles 'Git\mingw64\bin\unzip.exe'),
+              (Join-Path $chocoRoot 'bin\unzip.exe')
+            )
+            $unzipExe = $candidates | Where-Object { Test-Path -PathType Leaf $_ } | Select-Object -First 1
+
+            if (-not $unzipExe) {
+              choco install unzip -y --no-progress
+              if ($LASTEXITCODE -ne 0) {
+                throw "choco install unzip failed with exit code $LASTEXITCODE"
+              }
+              $unzipExe = Join-Path $chocoRoot 'bin\unzip.exe'
+              if (-not (Test-Path -PathType Leaf $unzipExe)) {
+                $chocoLibDir = Join-Path $chocoRoot 'lib\unzip'
+                $unzipExe = Get-ChildItem -Path $chocoLibDir -Filter 'unzip.exe' -Recurse -ErrorAction SilentlyContinue |
+                  Select-Object -First 1 -ExpandProperty FullName
+              }
+            }
+
+            if (-not $unzipExe) {
+              throw 'Unable to locate unzip.exe after installation'
+            }
+
+            $unzipDir = Split-Path -Parent $unzipExe
+            $unzipDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            $env:PATH = "$unzipDir;$env:PATH"
+          }
+
+          & $gitBash --noprofile --norc -c 'command -v unzip'
+          if ($LASTEXITCODE -ne 0) {
+            throw 'unzip is not resolvable in Git Bash PATH'
+          }
+
       - name: Setup OpenHarmony SDK
         id: setup-ohos-sdk
         uses: openharmony-rs/setup-ohos-sdk@v0.2
