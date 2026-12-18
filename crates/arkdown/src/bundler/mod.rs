@@ -58,7 +58,7 @@ use std::time::Instant;
 use arkdown_cache::CacheFingerprint;
 use arkdown_core::{ArkdownError, HvigorModuleSourceFile};
 use arkdown_ets_transform::RolldownEtsTransformPlan;
-use arkdown_path::{lexical_normalize, AbsPath, ArtifactPathSerializer};
+use arkdown_path::{lexical_normalize, AbsPath};
 use rolldown::{
     BundlerOptions, ModuleSourceScanImport, ModuleSourceScanModule, ModuleSourceScanOutput,
     ModuleSourceScanSpan, OutputFormat,
@@ -97,6 +97,72 @@ struct RolldownGraphSession {
     bundler: rolldown::Bundler,
     transform_store: HvigorModuleTransformStore,
     transform_snapshot: HvigorModuleTransformSnapshot,
+    entry_module_ids: Vec<String>,
+    /// Canonicalized filesystem path -> exact Rolldown module ID for every
+    /// normal file module in the last completed scan.
+    active_modules_by_path: FxHashMap<PathBuf, arcstr::ArcStr>,
+    has_valid_snapshot: bool,
+    last_scan_failed: bool,
+}
+
+impl RolldownGraphSession {
+    fn record_scan_modules(&mut self, scan: &ModuleSourceScanOutput) {
+        self.active_modules_by_path.clear();
+        for module in &scan.modules {
+            let id = module.id.as_str();
+            if id.starts_with('\0') {
+                continue;
+            }
+            let raw_path = id.split(['?', '#']).next().unwrap_or(id);
+            let normalized = AbsPath::canonicalize_or_existing_ancestor(Path::new(raw_path));
+            self.active_modules_by_path
+                .entry(normalized)
+                .or_insert_with(|| module.id.clone());
+        }
+    }
+}
+
+enum IncrementalScanDecision {
+    Full,
+    Partial(Vec<arcstr::ArcStr>),
+}
+
+/// Decides whether a retained Rolldown graph session can execute
+/// `ScanMode::Partial` or must fall back to `ScanMode::Full`.
+///
+/// Rolldown resolves every `ScanMode::Partial` ID via `load_entry_module`, so
+/// passing a vanished temp file or genuinely deleted source fails with
+/// `UNRESOLVED_ENTRY`, while passing an unreferenced file injects an orphan
+/// module into the graph.
+struct IncrementalScanPlanner<'a> {
+    session: &'a RolldownGraphSession,
+}
+
+impl<'a> IncrementalScanPlanner<'a> {
+    fn new(session: &'a RolldownGraphSession) -> Self {
+        Self { session }
+    }
+
+    fn plan(&self, changed_files: &[PathBuf]) -> IncrementalScanDecision {
+        if !self.session.has_valid_snapshot || self.session.last_scan_failed {
+            return IncrementalScanDecision::Full;
+        }
+        let mut partial_ids = Vec::new();
+        let mut seen = FxHashSet::default();
+        for path in changed_files {
+            let normalized = AbsPath::canonicalize_or_existing_ancestor(path);
+            let Some(module_id) = self.session.active_modules_by_path.get(&normalized) else {
+                continue;
+            };
+            if !normalized.is_file() {
+                return IncrementalScanDecision::Full;
+            }
+            if seen.insert(module_id.clone()) {
+                partial_ids.push(module_id.clone());
+            }
+        }
+        IncrementalScanDecision::Partial(partial_ids)
+    }
 }
 
 impl Bundler {
@@ -122,6 +188,23 @@ impl Bundler {
 
     pub fn update_ets_transform_plan(&mut self, plan: Arc<RolldownEtsTransformPlan>) {
         self.ets_transform_plan = Some(plan);
+    }
+
+    /// Return the canonicalized filesystem paths of all normal modules present
+    /// in the retained Rolldown graph session.
+    pub fn active_module_paths(&self) -> FxHashSet<PathBuf> {
+        self.graph_session
+            .as_ref()
+            .map(|session| session.active_modules_by_path.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Force the next incremental bundle on this retained graph to execute a
+    /// full scan (for example after an earlier stage failed before bundling).
+    pub fn mark_needs_full_scan(&mut self) {
+        if let Some(session) = self.graph_session.as_mut() {
+            session.last_scan_failed = true;
+        }
     }
 
     /// Close a retained Rolldown graph and run its `closeBundle` hooks.
@@ -161,6 +244,15 @@ impl Bundler {
         let bundle_start = Instant::now();
         plan.validate()?;
         let input_plan = RolldownInputPlan::from_bundle_plan(plan);
+        let entry_module_ids = input_plan.entry_module_ids()?;
+        if changed_files.is_some()
+            && self
+                .graph_session
+                .as_ref()
+                .is_some_and(|session| session.entry_module_ids != entry_module_ids)
+        {
+            self.close().await?;
+        }
         if let Some(plugin) = self.ets_transform_plugin.as_ref() {
             plugin.begin_build();
         }
@@ -250,7 +342,6 @@ impl Bundler {
             }),
             ..Default::default()
         };
-        let entry_module_ids = input_plan.entry_module_ids()?;
         #[cfg(feature = "memory-diagnostics")]
         crate::memory_diagnostics::dump_with(
             "bundle:before-scan",
@@ -276,6 +367,10 @@ impl Bundler {
                     bundler,
                     transform_store: transform_store.clone(),
                     transform_snapshot: HvigorModuleTransformSnapshot::default(),
+                    entry_module_ids: entry_module_ids.clone(),
+                    active_modules_by_path: FxHashMap::default(),
+                    has_valid_snapshot: false,
+                    last_scan_failed: false,
                 });
             }
             if let (Some(plugin), Some(plan)) = (
@@ -288,30 +383,24 @@ impl Bundler {
                 .graph_session
                 .as_mut()
                 .expect("graph session initialized above");
-            let scan_mode = if had_graph {
-                ScanMode::Partial(
-                    changed_files
-                        .iter()
-                        .map(|path| {
-                            ArtifactPathSerializer::path_to_slash_string(path)
-                                .map(Into::into)
-                                .map_err(|error| {
-                                    ArkdownError::Bundler(format!(
-                                        "incremental module id cannot be serialized: {error}"
-                                    ))
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                )
+            let decision = if had_graph {
+                IncrementalScanPlanner::new(session).plan(changed_files)
             } else {
-                ScanMode::Full
+                IncrementalScanDecision::Full
             };
-            let bundle_mode = if had_graph {
-                BundleMode::IncrementalBuild
-            } else {
-                BundleMode::IncrementalFullBuild
+            let is_full_scan = matches!(decision, IncrementalScanDecision::Full);
+            let (scan_mode, bundle_mode) = match decision {
+                IncrementalScanDecision::Full => {
+                    // `ModuleLoader::new` drops `ScanStageCache` on a full scan;
+                    // mark snapshot invalid until this scan succeeds.
+                    session.has_valid_snapshot = false;
+                    (ScanMode::Full, BundleMode::IncrementalFullBuild)
+                }
+                IncrementalScanDecision::Partial(partial_ids) => {
+                    (ScanMode::Partial(partial_ids), BundleMode::IncrementalBuild)
+                }
             };
-            let module_source_scan = session
+            let module_source_scan = match session
                 .bundler
                 .with_cached_bundle_experimental(bundle_mode, async |bundle| {
                     let mut output = bundle.scan_modules(scan_mode).await?;
@@ -322,18 +411,32 @@ impl Bundler {
                     ))
                 })
                 .await
-                .map_err(|e| {
-                    ArkdownError::Bundler(RolldownBuildDiagnostics::new(e).into_message())
-                })?;
+            {
+                Ok(scan) => scan,
+                Err(error) => {
+                    session.last_scan_failed = true;
+                    let _ = session.transform_store.finish();
+                    return Err(ArkdownError::Bundler(
+                        RolldownBuildDiagnostics::new(error).into_message(),
+                    ));
+                }
+            };
+            session.has_valid_snapshot = true;
+            session.last_scan_failed = false;
+            session.record_scan_modules(&module_source_scan);
             let update = session.transform_store.finish();
-            let active_module_ids = module_source_scan
-                .modules
-                .iter()
-                .map(|module| module.id.to_string())
-                .collect();
-            session
-                .transform_snapshot
-                .merge_incremental(update, &active_module_ids);
+            if is_full_scan {
+                session.transform_snapshot = update;
+            } else {
+                let active_module_ids = module_source_scan
+                    .modules
+                    .iter()
+                    .map(|module| module.id.to_string())
+                    .collect();
+                session
+                    .transform_snapshot
+                    .merge_incremental(update, &active_module_ids);
+            }
             (module_source_scan, session.transform_snapshot.clone())
         } else {
             let mut rd_bundler =

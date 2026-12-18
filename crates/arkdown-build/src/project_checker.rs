@@ -29,13 +29,13 @@ use arkdown_ets_transform::{
     SpannedAnnotationImport, SpannedAnnotationInfo, SpannedAnnotationUse, SpannedPropertyTypeFacts,
     SpannedTypeIdentity,
 };
-use arkdown_path::lexical_normalize;
+use arkdown_path::{lexical_normalize, AbsPath};
 use arkdown_resolver::PackageResolutionPlan;
 use arkdown_session::{ModuleCompileContext, SdkSnapshot, SourceContent, SourceStore};
 use arkdown_watcher::{WatchEventKind, WatchInvalidationBatch};
 use oxc_span::Span;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 const ARKTS_LINTER_FAQ: &str = "For details about ArkTS syntax errors, see FAQs";
@@ -91,6 +91,7 @@ struct ProjectSemanticRuntimeEntry {
     sdk_plugin_callbacks: bool,
     session: NativeTypeSession,
     program: NativeProgram,
+    checked_sources: Vec<PathBuf>,
 }
 
 /// Long-lived owner of native TypeScript programs for one JS-CLI watch cycle.
@@ -156,6 +157,7 @@ impl ProjectSemanticRuntime {
                     sdk_plugin_callbacks,
                     session,
                     program,
+                    checked_sources: Vec::new(),
                 }
             }
         };
@@ -165,6 +167,25 @@ impl ProjectSemanticRuntime {
             .get_mut(&key)
             .expect("semantic runtime entry was inserted above");
         Ok((&mut entry.session, entry.program.clone()))
+    }
+
+    fn record_checked_sources(&mut self, key: &ProjectSemanticRuntimeKey, sources: &[PathBuf]) {
+        if let Some(entry) = self.sessions.get_mut(key) {
+            entry.checked_sources = sources
+                .iter()
+                .map(|path| AbsPath::canonicalize_or_existing_ancestor(path))
+                .collect();
+        }
+    }
+
+    /// Return the union of canonicalized TypeScript/ArkTS implementation
+    /// source paths reachable in the retained semantic checker sessions.
+    pub(crate) fn checked_source_paths(&self) -> FxHashSet<PathBuf> {
+        let mut paths = FxHashSet::default();
+        for entry in self.sessions.values() {
+            paths.extend(entry.checked_sources.iter().cloned());
+        }
+        paths
     }
 
     pub(crate) fn close(&mut self) {
@@ -696,14 +717,16 @@ impl<'a> ProjectSemanticChecker<'a> {
             };
             let changes = ProjectSemanticRuntime::file_changes(invalidation);
             let (session, program) =
-                runtime.program(key, self.project_root, &prepared, &changes)?;
-            return self.check_program(
+                runtime.program(key.clone(), self.project_root, &prepared, &changes)?;
+            let report = self.check_program(
                 session,
                 &program,
                 &prepared,
                 mode,
                 SemanticProgramLifetime::Runtime,
-            );
+            )?;
+            runtime.record_checked_sources(&key, &report.checked_sources);
+            return Ok(report);
         }
         let mut session = NativeTypeSession::start(
             self.project_root,

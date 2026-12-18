@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, Receiver, Sender};
-use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use rustc_hash::FxHashSet;
+use crossbeam_channel::{bounded, select, Receiver, Sender};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 
+use crate::coalesce::WatchEventCoalescer;
 use crate::WatchError;
 
 // ---------------------------------------------------------------------------
@@ -78,6 +78,14 @@ pub struct WatchInput {
     /// Initial fingerprints keyed by file path, used for change detection.
     /// Populated by the build service before the first watch cycle.
     pub fingerprint_baseline: HashMap<PathBuf, u64>,
+    /// Initial known-existing files (from `BuildSession.source_store` and
+    /// watched config files). Used by `WatchEventCoalescer` to distinguish
+    /// atomic replace onto an existing file from newly created files.
+    pub known_files: Vec<PathBuf>,
+    /// When `true`, `known_files` covers all watched roots so a vanished path
+    /// absent from `known_files` is dropped even if its `Create` event was
+    /// missed. Keep `false` when watching uninventoried binary resource trees.
+    pub prune_unknown_deletions: bool,
 }
 
 impl WatchInput {
@@ -110,6 +118,19 @@ impl WatchInput {
         self
     }
 
+    /// Set the initial known-existing file set.
+    pub fn with_known_files(mut self, files: Vec<PathBuf>) -> Self {
+        self.known_files = files;
+        self
+    }
+
+    /// Control whether deletions for paths absent from `known_files` are
+    /// pruned when their `Create` event was not observed in the same batch.
+    pub fn with_prune_unknown_deletions(mut self, prune: bool) -> Self {
+        self.prune_unknown_deletions = prune;
+        self
+    }
+
     /// Return `true` if `path` passes the extension filter.
     ///
     /// When `watch_extensions` is empty every extension is accepted.
@@ -125,6 +146,19 @@ impl WatchInput {
 // ---------------------------------------------------------------------------
 // SessionWatcher
 // ---------------------------------------------------------------------------
+
+/// Cloneable stop handle for signaling a running [`SessionWatcher`] to exit.
+#[derive(Clone)]
+pub struct WatchStopHandle {
+    stop_tx: Sender<()>,
+}
+
+impl WatchStopHandle {
+    /// Signal the associated [`SessionWatcher`] to exit its watch loop.
+    pub fn stop(&self) {
+        let _ = self.stop_tx.try_send(());
+    }
+}
 
 /// Session-aware filesystem watcher backed by the `notify` crate.
 ///
@@ -203,6 +237,8 @@ impl SessionWatcher {
 
         // hvigor-arkts-compose/arkts-pack.ts::getWatchConfig.
         let debounce = Duration::from_millis(100);
+        let max_wait = Duration::from_millis(500);
+        let mut coalescer = WatchEventCoalescer::from_watch_input(&self.input);
 
         loop {
             // Check for stop signal (non-blocking).
@@ -211,7 +247,17 @@ impl SessionWatcher {
                 break;
             }
 
-            let batch = Self::collect_events(&rx, debounce, &self.input);
+            let Some(batch) = Self::collect_events(
+                &rx,
+                &self.stop_rx,
+                debounce,
+                max_wait,
+                &self.input,
+                &mut coalescer,
+            ) else {
+                tracing::info!("session-watcher: stop signal received");
+                break;
+            };
             if !batch.is_empty() {
                 // Append to collected events.
                 if let Ok(mut guard) = self.events.lock() {
@@ -236,6 +282,14 @@ impl SessionWatcher {
         self.events.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
+    /// Return a cloneable handle that can stop this watcher from another task
+    /// or drop guard.
+    pub fn stop_handle(&self) -> WatchStopHandle {
+        WatchStopHandle {
+            stop_tx: self.stop_tx.clone(),
+        }
+    }
+
     /// Signal the background watch loop to stop.
     ///
     /// The `watch` call will return on the next iteration after this is called.
@@ -252,64 +306,56 @@ impl SessionWatcher {
     // Private helpers
     // -----------------------------------------------------------------------
 
-    /// Collect and classify notify events within a debounce window.
+    /// Collect, normalize, and coalesce notify events within a capped sliding
+    /// debounce window. Returns `None` when `stop_rx` signals shutdown.
     fn collect_events(
         rx: &Receiver<notify::Result<Event>>,
+        stop_rx: &Receiver<()>,
         debounce: Duration,
+        max_wait: Duration,
         input: &WatchInput,
-    ) -> Vec<WatchEvent> {
-        // Wait for first event (blocking, up to 5 minutes idle timeout).
-        let first = match rx.recv_timeout(Duration::from_secs(300)) {
-            Ok(Ok(evt)) => evt,
-            _ => return vec![],
+        coalescer: &mut WatchEventCoalescer,
+    ) -> Option<Vec<WatchEvent>> {
+        // Wait for first event (blocking, up to 5 minutes idle timeout) or stop signal.
+        let first = select! {
+            recv(stop_rx) -> _ => return None,
+            recv(rx) -> msg => match msg {
+                Ok(Ok(evt)) => evt,
+                Ok(Err(_)) | Err(_) => return Some(Vec::new()),
+            },
+            default(Duration::from_secs(300)) => return Some(Vec::new()),
         };
 
-        let mut seen: FxHashSet<PathBuf> = FxHashSet::default();
-        let mut events: Vec<WatchEvent> = Vec::new();
+        if !coalescer.record_notify_event(&first, input) {
+            return Some(Vec::new());
+        }
 
-        Self::classify_event(first, input, &mut seen, &mut events);
-
-        // Collect additional events within the debounce window.
-        let deadline = Instant::now() + debounce;
+        // Collect additional events within a capped sliding debounce window so
+        // multi-step atomic saves (create temp -> write -> rename) coalesce
+        // into one batch without starving flushes under continuous disk writes.
+        let started = Instant::now();
+        let max_deadline = started + max_wait;
+        let mut deadline = (started + debounce).min(max_deadline);
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
-            match rx.recv_timeout(remaining) {
-                Ok(Ok(evt)) => {
-                    Self::classify_event(evt, input, &mut seen, &mut events);
-                }
-                Ok(Err(_)) | Err(_) => break,
+            select! {
+                recv(stop_rx) -> _ => return None,
+                recv(rx) -> msg => match msg {
+                    Ok(Ok(evt)) => {
+                        if coalescer.record_notify_event(&evt, input) {
+                            deadline = (Instant::now() + debounce).min(max_deadline);
+                        }
+                    }
+                    Ok(Err(_)) | Err(_) => break,
+                },
+                default(remaining) => break,
             }
         }
 
-        events
-    }
-
-    /// Convert a raw notify event into zero or more `WatchEvent`s, filtering
-    /// by extension and deduplicating by path.
-    fn classify_event(
-        evt: Event,
-        input: &WatchInput,
-        seen: &mut FxHashSet<PathBuf>,
-        out: &mut Vec<WatchEvent>,
-    ) {
-        let kind = match evt.kind {
-            EventKind::Create(_) => WatchEventKind::Created,
-            EventKind::Modify(_) => WatchEventKind::Modified,
-            EventKind::Remove(_) => WatchEventKind::Deleted,
-            _ => return, // Access, Other, Any — not actionable
-        };
-
-        for path in evt.paths {
-            if !input.accepts_extension(&path) {
-                continue;
-            }
-            if seen.insert(path.clone()) {
-                out.push(WatchEvent::new(path, kind));
-            }
-        }
+        Some(coalescer.flush())
     }
 }
 

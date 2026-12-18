@@ -49,6 +49,34 @@ impl AbsPath {
         Ok(Self(canonical))
     }
 
+    /// Canonicalize `path` when it exists, or canonicalize its deepest
+    /// existing ancestor directory and append the remaining relative tail.
+    ///
+    /// Preserves canonical symlink/verbatim equivalence for deleted or
+    /// not-yet-created paths (e.g. macOS `/var` vs `/private/var` and Windows
+    /// `\\?\` prefixes) and falls back to lexical normalization when no
+    /// ancestor exists on disk.
+    pub fn canonicalize_or_existing_ancestor(path: &Path) -> PathBuf {
+        if let Ok(canonical) = Self::canonicalize(path) {
+            return canonical.into_path_buf();
+        }
+        let normalized = lexical_normalize_pathbuf(path.to_path_buf());
+        let mut ancestor = normalized.as_path();
+        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        while let (Some(parent), Some(name)) = (ancestor.parent(), ancestor.file_name()) {
+            tail.push(name.to_os_string());
+            ancestor = parent;
+            if let Ok(canonical_ancestor) = Self::canonicalize(ancestor) {
+                let mut resolved = canonical_ancestor.into_path_buf();
+                for component in tail.into_iter().rev() {
+                    resolved.push(component);
+                }
+                return resolved;
+            }
+        }
+        normalized
+    }
+
     /// Construct from an absolute path by **lexical normalization**.
     ///
     /// Use this for output paths or paths that may not exist yet. The path

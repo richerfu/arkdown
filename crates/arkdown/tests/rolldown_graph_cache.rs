@@ -204,3 +204,125 @@ async fn retained_graph_only_retransforms_changed_modules_and_closes_once() {
     bundler.close().await.expect("close retained graph");
     assert_eq!(close_count.load(Ordering::Relaxed), 1);
 }
+
+#[tokio::test]
+async fn bundle_incremental_ignores_vanished_temp_and_orphan_files() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let module_root = root.join("entry");
+    let source_root = module_root.join("src/main/ets");
+    let entry = source_root.join("Index.js");
+    let dependency = source_root.join("Dependency.js");
+    let vanished_temp = source_root.join(".!1234!Index.js");
+    let orphan = source_root.join("Orphan.js");
+    let loader_json = module_root.join("build/default/intermediates/loader/loader.json");
+    fs_err::create_dir_all(&source_root).expect("source directory");
+    fs_err::create_dir_all(loader_json.parent().expect("loader parent")).expect("loader directory");
+    fs_err::write(&loader_json, "{}").expect("loader json");
+    fs_err::write(
+        module_root.join("oh-package.json5"),
+        r#"{"name":"entry","version":"1.0.0","main":"src/main/ets/Index.js"}"#,
+    )
+    .expect("package manifest");
+    fs_err::write(
+        &entry,
+        "import { value } from './Dependency.js'; export const result = value;\n",
+    )
+    .expect("entry source");
+    fs_err::write(&dependency, "export const value = 1;\n").expect("dependency source");
+
+    let transform_count = Arc::new(AtomicUsize::new(0));
+    let close_count = Arc::new(AtomicUsize::new(0));
+    let plugin = Pluginable::new_shared(TransformProbe {
+        source_root: arkdown_path::AbsPath::canonicalize(&source_root)
+            .expect("canonical source root")
+            .into_path_buf(),
+        transform_count: Arc::clone(&transform_count),
+        close_count: Arc::clone(&close_count),
+    });
+    let mut bundler = Bundler::new(vec![plugin]);
+    let plan = graph_plan(root, &entry);
+
+    bundler
+        .bundle_incremental(&plan, &[])
+        .await
+        .expect("initial retained full scan");
+    assert_eq!(transform_count.load(Ordering::Relaxed), 2);
+
+    fs_err::write(&dependency, "export const value = 42;\n").expect("update dependency");
+    fs_err::write(&orphan, "export const unused = 99;\n").expect("create unreferenced orphan");
+
+    let rebuilt = bundler
+        .bundle_incremental(&plan, &[vanished_temp, orphan, dependency.clone()])
+        .await
+        .expect("vanished temp and unreferenced orphan must not trigger UNRESOLVED_ENTRY");
+    assert_eq!(
+        transform_count.load(Ordering::Relaxed),
+        3,
+        "only the active changed dependency should be retransformed"
+    );
+    assert_eq!(
+        rebuilt.module_source_files.len(),
+        2,
+        "unreferenced orphan must not be injected into the bundle graph"
+    );
+    bundler.close().await.expect("close retained graph");
+}
+
+#[tokio::test]
+async fn bundle_incremental_falls_back_to_full_scan_when_active_dependency_deleted() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let module_root = root.join("entry");
+    let source_root = module_root.join("src/main/ets");
+    let entry = source_root.join("Index.js");
+    let dependency = source_root.join("Dependency.js");
+    let loader_json = module_root.join("build/default/intermediates/loader/loader.json");
+    fs_err::create_dir_all(&source_root).expect("source directory");
+    fs_err::create_dir_all(loader_json.parent().expect("loader parent")).expect("loader directory");
+    fs_err::write(&loader_json, "{}").expect("loader json");
+    fs_err::write(
+        module_root.join("oh-package.json5"),
+        r#"{"name":"entry","version":"1.0.0","main":"src/main/ets/Index.js"}"#,
+    )
+    .expect("package manifest");
+    fs_err::write(
+        &entry,
+        "import { value } from './Dependency.js'; export const result = value;\n",
+    )
+    .expect("entry source");
+    fs_err::write(&dependency, "export const value = 1;\n").expect("dependency source");
+
+    let mut bundler = Bundler::new(Vec::new());
+    let plan = graph_plan(root, &entry);
+    let initial = bundler
+        .bundle_incremental(&plan, &[])
+        .await
+        .expect("initial scan");
+    assert_eq!(initial.module_source_files.len(), 2);
+
+    // Deleting a still-imported dependency must report a broken import rather
+    // than treating the deleted file as an unresolved entry.
+    fs_err::remove_file(&dependency).expect("delete dependency");
+    let broken_err = bundler
+        .bundle_incremental(&plan, std::slice::from_ref(&dependency))
+        .await
+        .err()
+        .expect("deleting a still-imported module must fail");
+    let message = broken_err.to_string();
+    assert!(
+        !message.contains("UNRESOLVED_ENTRY"),
+        "deleted dependency must not fail with UNRESOLVED_ENTRY; got: {message}"
+    );
+
+    // Removing the import from the entry recovers cleanly via full scan.
+    fs_err::write(&entry, "export const result = 7;\n").expect("remove broken import");
+    let recovered = bundler
+        .bundle_incremental(&plan, std::slice::from_ref(&entry))
+        .await
+        .expect("removing the import after deleting dependency must succeed");
+    assert_eq!(recovered.module_source_files.len(), 1);
+    assert_eq!(bundler.active_module_paths().len(), 1);
+
+    bundler.close().await.expect("close retained graph");
+}
