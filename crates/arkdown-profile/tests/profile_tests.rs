@@ -30,6 +30,7 @@ fn default_config() -> Arc<ArkdownConfig> {
             runtime_os: "HarmonyOS".to_string(),
             signing_config: None,
             build_option: BuildOption {
+                debuggable: None,
                 strict_mode: StrictModeConfig {
                     case_sensitive_check: false,
                     use_normalized_ohm_url: true,
@@ -2219,5 +2220,88 @@ fn test_write_module_json_installation_free_for_atomic_service() {
         parsed["module"]["installationFree"].as_bool(),
         Some(true),
         "installationFree must be true for atomicService bundles"
+    );
+}
+
+/// Upstream `MergeProfile` (`merge-profile.js`): `app.buildMode` is always
+/// `"debug"` or `"release"` derived from effective `debuggable` (never the raw
+/// custom mode name), while `loader.json` `cachePath` isolates caches under
+/// `esmodule/<mode>`.
+#[test]
+fn test_custom_build_mode_module_json_and_loader_cache_isolation() {
+    use arkdown_core::{BuildMode, CompileMode, HapManifest, OhosModuleType};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app_scope = tmp.path().join("AppScope");
+    std::fs::create_dir_all(&app_scope).expect("create AppScope");
+    std::fs::write(
+        app_scope.join("app.json5"),
+        r#"{ "app": { "bundleName": "com.example.staging", "versionCode": 1000000, "versionName": "1.0.0" } }"#,
+    )
+    .expect("write app.json5");
+
+    let manifest = HapManifest {
+        module_name: "entry".to_string(),
+        module_type: OhosModuleType::Entry,
+        device_types: vec!["phone".to_string()],
+        virtual_machine: "ark12.0.6.0".to_string(),
+        compile_mode: CompileMode::EsModule,
+        src_entry: None,
+        abilities: vec![],
+        extension_abilities: vec![],
+        dependencies: vec![],
+        router_map: None,
+        pages: None,
+        main_element: None,
+        description: None,
+    };
+
+    // Non-debuggable custom mode (`debuggable: false`) writes app.buildMode="release", app.debug=false.
+    let mut release_like = (*default_config()).clone();
+    release_like.project_root = tmp.path().to_path_buf();
+    release_like.build_mode = BuildMode::from_name("staging");
+    release_like.product.build_option.debuggable = Some(false);
+    let release_processor = ProfileProcessor::new(Arc::new(release_like));
+    let out_rel = tmp.path().join("module-staging-release.json");
+    release_processor
+        .write_module_json(&manifest, &out_rel, None)
+        .expect("write release-like staging module.json");
+    let parsed_rel: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_rel).unwrap()).unwrap();
+    assert_eq!(parsed_rel["app"]["buildMode"], "release");
+    assert_eq!(parsed_rel["app"]["debug"], false);
+
+    // Debuggable custom mode (`debuggable: None` -> default true) writes app.buildMode="debug", app.debug=true.
+    let mut debug_like = (*default_config()).clone();
+    debug_like.project_root = tmp.path().to_path_buf();
+    debug_like.build_mode = BuildMode::from_name("staging");
+    debug_like.product.build_option.debuggable = None;
+    let debug_processor = ProfileProcessor::new(Arc::new(debug_like));
+    let out_dbg = tmp.path().join("module-staging-debug.json");
+    debug_processor
+        .write_module_json(&manifest, &out_dbg, None)
+        .expect("write debug-like staging module.json");
+    let parsed_dbg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out_dbg).unwrap()).unwrap();
+    assert_eq!(parsed_dbg["app"]["buildMode"], "debug");
+    assert_eq!(parsed_dbg["app"]["debug"], true);
+
+    // LoaderJson isolates cachePath per custom build mode name.
+    let json5 = single_ability_json5("entry");
+    let module_cfg = make_module_cfg("entry");
+    let (_, loader) = debug_processor
+        .process_module(&module_cfg, &json5)
+        .expect("process_module for staging");
+    assert_eq!(loader.build_mode, "staging");
+    let cache_path_slash = arkdown_path::ArtifactPathSerializer::path_to_slash_string(
+        std::path::Path::new(&loader.cache_path),
+    )
+    .expect("slash cache path");
+    assert!(
+        cache_path_slash
+            .trim_end_matches('/')
+            .ends_with("/esmodule/staging"),
+        "expected esmodule/staging cache path, got {}",
+        loader.cache_path
     );
 }

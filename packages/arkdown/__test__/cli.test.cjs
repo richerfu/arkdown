@@ -497,3 +497,16 @@ test('arkdown build --help documents --skip-linter and all built-in ArkTS linter
     rustRuleNames,
   )
 })
+
+test('package CLI accepts custom --mode names and documents app.buildModeSet in help', async () => {
+  const cli = new ArkdownPackageCli([])
+  assert.deepEqual(cli.parseBuildArgs(['--target', 'har', '--mode', 'staging']), {
+    target: 'har',
+    mode: 'staging',
+  })
+
+  const { output, streams } = captureOutput()
+  const code = await new ArkdownPackageCli(['build', '--help'], {}, streams).run()
+  assert.equal(code, 0)
+  assert.match(output.stdout, /app\.buildModeSet/)
+})

@@ -9,8 +9,7 @@ use serde::Serialize;
 
 use arkdown_config::build_profile::parse_api_version;
 use arkdown_core::{
-    ArkdownConfig, BuildMode, HapManifest, HvigorModuleSourceFile, ModuleConfig,
-    StaticArktsSdkLayout,
+    ArkdownConfig, HapManifest, HvigorModuleSourceFile, ModuleConfig, StaticArktsSdkLayout,
 };
 use arkdown_path::{lexical_normalize, ArtifactPathSerializer};
 use arkdown_profile::LoaderJson;
@@ -834,7 +833,7 @@ impl<'a> StaticArktsDriverConfigBuilder<'a> {
             entry_file: self.main_entry_file()?,
             compile_files,
             module_files,
-            build_mode: StaticArktsBuildMode::new(&self.input.config.build_mode).to_string(),
+            build_mode: self.input.config.compiler_build_mode().to_string(),
             project_root_path: self.path(&self.input.config.project_root)?,
             module_root_path: module_root,
             ace_profile_path: self.path(&self.input.module_layout.res_profile_dir())?,
@@ -1656,26 +1655,6 @@ impl<'a> StaticArktsCompileEntryPlan<'a> {
             }
         }
         Ok(files)
-    }
-}
-
-struct StaticArktsBuildMode<'a> {
-    mode: &'a BuildMode,
-}
-
-impl<'a> StaticArktsBuildMode<'a> {
-    fn new(mode: &'a BuildMode) -> Self {
-        Self { mode }
-    }
-}
-
-impl std::fmt::Display for StaticArktsBuildMode<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self.mode {
-            BuildMode::Debug => "Debug",
-            BuildMode::Release => "Release",
-            BuildMode::Test => "Test",
-        })
     }
 }
 

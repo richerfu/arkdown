@@ -15,33 +15,51 @@ pub fn is_harmony_os(runtime_os: &str) -> bool {
     runtime_os.eq_ignore_ascii_case("HarmonyOS")
 }
 
-/// Hvigor build mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Hvigor build mode name.
+///
+/// Built-in modes (`debug`, `release`, `test`) are implicitly available in
+/// hvigor alongside any custom mode declared in project `build-profile.json5`
+/// under `app.buildModeSet` (`BuildOptionUtil.validateBuildMode`). Effective
+/// debuggability is resolved from `BuildOption::debuggable`, not from mode name
+/// alone (`TargetTaskService.isDebug`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BuildMode {
-    /// No optimization, debug info included, no obfuscation.
+    /// No optimization, debug info included, no obfuscation (default `debuggable: true`).
     Debug,
-    /// Tree-shaking, optimization, obfuscation (if configured).
+    /// Tree-shaking, optimization, obfuscation if configured (default `debuggable: false`).
     Release,
     /// Device-test build. Hvigor preserves the `test` mode for target and
     /// build-option binding, while its preset compile behavior is debug-like.
     Test,
+    /// Custom build mode declared in project `app.buildModeSet`.
+    Custom(Box<str>),
 }
 
 impl BuildMode {
-    pub const fn as_str(&self) -> &'static str {
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "debug" => Self::Debug,
+            "release" => Self::Release,
+            "test" => Self::Test,
+            custom => Self::Custom(Box::from(custom)),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Debug => "debug",
             Self::Release => "release",
             Self::Test => "test",
+            Self::Custom(name) => name,
         }
     }
 
-    pub const fn is_debuggable(&self) -> bool {
-        matches!(self, Self::Debug | Self::Test)
-    }
-
-    pub const fn is_release(&self) -> bool {
-        matches!(self, Self::Release)
+    /// Implicit `debuggable` default when no build-option layer specifies it.
+    ///
+    /// Mirrors hvigor `BuildOptionUtil.getDefaultBuildModeBuildOpt` combined
+    /// with `TargetTaskService.isDebug()` (`this.buildOption.debuggable ?? true`).
+    pub fn default_debuggable(&self) -> bool {
+        !matches!(self, Self::Release)
     }
 }
 
@@ -144,6 +162,34 @@ pub struct ArkdownConfig {
     pub sdk_config: SdkConfig,
 }
 
+impl ArkdownConfig {
+    /// Effective debuggability for this project or resolved module-target config.
+    ///
+    /// Mirrors hvigor `TargetTaskService.isDebug()` (`this.buildOption.debuggable ?? true`).
+    pub fn is_debug(&self) -> bool {
+        self.product
+            .build_option
+            .is_debuggable_for(&self.build_mode)
+    }
+
+    /// Whether this config uses release-like compilation, obfuscation, and packaging.
+    ///
+    /// Mirrors hvigor `!this.targetService.isDebug()`.
+    pub fn is_release_like(&self) -> bool {
+        !self.is_debug()
+    }
+
+    /// Compiler-facing build mode string passed to `ets-loader`, `es2abc`, and
+    /// CMake (`TargetTaskService.getBuildMode()`: `"Debug"` or `"Release"`).
+    pub fn compiler_build_mode(&self) -> &'static str {
+        if self.is_debug() {
+            "Debug"
+        } else {
+            "Release"
+        }
+    }
+}
+
 /// Per-module build configuration entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleConfig {
@@ -227,6 +273,10 @@ pub struct AppOptionOverride {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuildOption {
+    /// Effective `buildOption.debuggable` resolved through hvigor's build-mode,
+    /// product, module, `buildOptionSet`, and target merge layers.
+    #[serde(default)]
+    pub debuggable: Option<bool>,
     pub strict_mode: StrictModeConfig,
     pub ark_options: Option<ArkOptions>,
     pub res_options: Option<ResOptions>,
@@ -296,6 +346,18 @@ pub struct BuildOption {
     /// Native library collection options from `buildOption.nativeLib`.
     #[serde(default)]
     pub native_lib: NativeLibOption,
+}
+
+impl BuildOption {
+    /// Resolve effective debuggability for `build_mode`.
+    ///
+    /// Mirrors hvigor `TargetTaskService.isDebug()` (`debuggable ?? true`) while
+    /// preserving the built-in `release` default (`false`) for callers that
+    /// construct `BuildOption` directly without merging mode presets.
+    pub fn is_debuggable_for(&self, build_mode: &BuildMode) -> bool {
+        self.debuggable
+            .unwrap_or_else(|| build_mode.default_debuggable())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -710,12 +772,14 @@ pub struct ObfuscationConfig {
 }
 
 impl ObfuscationConfig {
-    /// Returns `true` when obfuscation should run for the given build mode.
+    /// Returns `true` when obfuscation should run for the effective `is_debug` flag.
     ///
-    /// Obfuscation is only active in `Release` builds with
-    /// `enable_obfuscation = true`.
-    pub fn is_enabled_for_mode(&self, build_mode: &BuildMode) -> bool {
-        matches!(build_mode, BuildMode::Release) && self.enable_obfuscation
+    /// Mirrors hvigor `AbstractArkCompile.getObfuscationOptions()` /
+    /// `HarExtendInfo.isObfuscatedHar()`: obfuscation is disabled when
+    /// `buildOption.debuggable` is `true` and active when `!is_debug` and
+    /// `enable_obfuscation` is `true`.
+    pub fn is_enabled(&self, is_debug: bool) -> bool {
+        !is_debug && self.enable_obfuscation
     }
 }
 

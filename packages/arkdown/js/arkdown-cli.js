@@ -649,7 +649,8 @@ Examples:
 Options:
   --project <dir>     Project root. Defaults to current directory.
   --target <kind>     Output artifact: hap, hsp, har, app, or test. Defaults to hap.
-  --mode <mode>       Build mode: debug or release. Defaults to debug.
+  --mode <mode>       Build mode: debug, release, test, or any custom mode
+                      declared in app.buildModeSet. Defaults to debug.
   --action <action>   Build action. Defaults to assemble. Reload, QuickFix,
                       and device-test actions select their complete Rust flow.
   --analyze <mode>    Hook metrics: normal, verbose, false, or trace.

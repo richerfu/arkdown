@@ -153,6 +153,8 @@ pub struct HvigorCompilePluginPlanConfig {
     pub target: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    #[serde(default)]
+    pub debuggable: Option<bool>,
 }
 
 impl HvigorCompilePluginPlanConfig {
@@ -164,9 +166,13 @@ impl HvigorCompilePluginPlanConfig {
     }
 
     fn is_release(&self) -> bool {
-        self.mode
-            .as_deref()
-            .is_some_and(|mode| mode.eq_ignore_ascii_case("release"))
+        match self.debuggable {
+            Some(debuggable) => !debuggable,
+            None => self
+                .mode
+                .as_deref()
+                .is_some_and(|mode| mode.eq_ignore_ascii_case("release")),
+        }
     }
 
     fn is_hsp(&self) -> bool {

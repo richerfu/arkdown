@@ -487,10 +487,10 @@ impl<'a> ProjectSemanticChecker<'a> {
         };
         self.compiler_options.is_compile_js_har = module.module_type == OhosModuleType::Har
             && build_option.har_artifact_type != HarArtifactType::Bytecode
-            && config.build_mode.is_release()
+            && config.is_release_like()
             && ark_options
                 .and_then(|options| options.obfuscation.as_ref())
-                .is_some_and(|options| options.is_enabled_for_mode(&config.build_mode))
+                .is_some_and(|options| options.is_enabled(config.is_debug()))
             && !module_context
                 .module
                 .module_json

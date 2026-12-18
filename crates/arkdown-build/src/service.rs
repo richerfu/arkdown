@@ -90,7 +90,7 @@ impl BuildService {
             .clone()
             .unwrap_or_else(|| std::env::current_dir().expect("failed to get current directory"));
 
-        let mode = request.build_mode()?;
+        let mode = request.build_mode();
         let target = request.output_target()?;
         let mut config = ArkdownConfigLoader::new(
             &project_root,

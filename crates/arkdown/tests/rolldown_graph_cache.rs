@@ -117,6 +117,7 @@ fn graph_plan(root: &Path, entry: &Path) -> BundlePlan {
         },
         plugins: BundlePluginSet::default(),
         build_mode: BuildMode::Debug,
+        debuggable: true,
         arkts_language_version: ArktsLanguageVersion::V1_1,
         target_api_version: 12,
         compatible_sdk_version: "12".to_string(),

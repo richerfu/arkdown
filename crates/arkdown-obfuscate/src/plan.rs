@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 
-use arkdown_core::{BuildMode, ObfuscationConfig};
+use arkdown_core::ObfuscationConfig;
 
 use crate::ObfuscationError;
 
@@ -193,7 +193,7 @@ pub struct ObfuscationPlan {
 
 impl ObfuscationPlan {
     /// Construct an [`ObfuscationPlan`] from an [`ObfuscationConfig`] and
-    /// build mode.
+    /// effective debuggability flag (`TargetTaskService.isDebug()`).
     ///
     /// Rule file paths in `config.rule_files` must already be absolute and
     /// pre-resolved by the caller (typically `BuildPlanBuilder`).  No
@@ -201,14 +201,12 @@ impl ObfuscationPlan {
     ///
     /// Corresponds to hvigor's `ArkCompile.getObfuscationOptions()`.
     pub fn from_build_options(
-        build_mode: &BuildMode,
+        is_debug: bool,
         config: Option<&ObfuscationConfig>,
         output_paths: ObfuscationOutputPaths,
         consumer_plan: Option<ConsumerObfuscationPlan>,
     ) -> Self {
-        let is_enabled = config
-            .map(|c| c.is_enabled_for_mode(build_mode))
-            .unwrap_or(false);
+        let is_enabled = config.map(|c| c.is_enabled(is_debug)).unwrap_or(false);
 
         let rule_inputs = if is_enabled {
             config
@@ -365,7 +363,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Debug,
+            true,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -378,7 +376,7 @@ mod tests {
     fn plan_disabled_when_config_absent() {
         let tmp = tempdir().unwrap();
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             None,
             default_output_paths(tmp.path()),
             None,
@@ -395,7 +393,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -413,7 +411,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -453,7 +451,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -471,7 +469,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -494,7 +492,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let mut plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -526,7 +524,7 @@ mod tests {
             tmp.path().join("out-consumer.txt"),
         );
         let plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             Some(consumer_plan),
@@ -557,13 +555,13 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan1 = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
         );
         let plan2 = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -581,7 +579,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let plan1 = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -592,7 +590,7 @@ mod tests {
         std::fs::write(&rule, b"-keep-global-name\nPlanRule\n-compact\n").unwrap();
 
         let plan2 = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -617,7 +615,7 @@ mod tests {
         };
 
         let mut plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,
@@ -648,7 +646,7 @@ mod tests {
             consumer_rule_files: vec![],
         };
         let mut plan = ObfuscationPlan::from_build_options(
-            &BuildMode::Release,
+            false,
             Some(&cfg),
             default_output_paths(tmp.path()),
             None,

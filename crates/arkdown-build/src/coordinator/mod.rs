@@ -35,8 +35,7 @@ use arkdown_abc::bytecode::{
     RolldownBytecodeCompiler,
 };
 use arkdown_core::{
-    ArkdownConfig, BuildMode, HapManifest, HarArtifactType, ModuleConfig, OhosModuleType,
-    OutputTarget,
+    ArkdownConfig, HapManifest, HarArtifactType, ModuleConfig, OhosModuleType, OutputTarget,
 };
 use arkdown_pack::PackingCheck;
 use arkdown_path::{canonicalize_or_owned, ArtifactPathSerializer};
@@ -1764,6 +1763,7 @@ mod target_build_execution_plan_tests {
                 runtime_os: "OpenHarmony".to_string(),
                 signing_config: None,
                 build_option: arkdown_core::BuildOption {
+                    debuggable: None,
                     strict_mode: arkdown_core::StrictModeConfig {
                         case_sensitive_check: false,
                         use_normalized_ohm_url: true,

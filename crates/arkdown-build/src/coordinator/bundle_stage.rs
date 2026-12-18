@@ -280,7 +280,7 @@ impl BuildCoordinator {
                 module_config.as_ref(),
                 module,
                 loader_json,
-                module_obfuscation.is_enabled(&config.build_mode),
+                module_obfuscation.is_enabled(module_config.is_debug()),
                 module_target_name,
                 args.hvigor_properties.rollup_cache_use_source_hash,
                 self.session.arkts_language_version,
@@ -300,7 +300,7 @@ impl BuildCoordinator {
                     .with_arkts_language_version(self.session.arkts_language_version)
                     .with_effective_obfuscation(
                         module_obfuscation.config.as_ref(),
-                        &config.build_mode,
+                        module_config.is_debug(),
                     )
                     .with_compile_env(bundle_compile_env.clone())
                     .with_plugin_hash(task_plugin_hash)
@@ -634,6 +634,8 @@ impl BuildCoordinator {
                 cache_directory: Some(
                     module_layout
                         .default_cache_dir("bundle")
+                        .join(module_target_name)
+                        .join(module_config.build_mode.as_str())
                         .join("oxc-transform"),
                 ),
                 read_cache: !disable_abc_cache,
@@ -1140,7 +1142,7 @@ impl BuildCoordinator {
                     &PathBuf::from(&loader_json.cache_path).join("sourceMaps.json"),
                     &PathBuf::from(&loader_json.cache_path).join("sourceMaps.map"),
                     package_source_map_handoff,
-                    &config.build_mode,
+                    module_config.is_debug(),
                     &bundle_out.bundle_output.source_map_input_fingerprints,
                 )?;
                 bundle_out.bundle_output.source_maps_path = Some(source_maps_path);

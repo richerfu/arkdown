@@ -167,7 +167,7 @@ impl ModuleJsonWriter {
                 .unwrap_or(&config.sdk_config.compile_sdk_version),
             config.sdk_config.compile_api_version,
         );
-        let is_debug = config.build_mode.is_debuggable();
+        let is_debug = config.is_debug();
 
         // Derive packageName from oh-package.json5#name for this module.
         // Falls back to module_name if the file is absent or unparseable.

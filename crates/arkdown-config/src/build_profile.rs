@@ -302,8 +302,11 @@ pub struct RawProductOutput {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RawBuildMode {
     pub name: String,
+    #[serde(default)]
+    pub build_option: Option<RawBuildOption>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -335,6 +338,9 @@ pub struct RawBuildOption {
     /// Optional copyFrom when the same shape is used inside module `buildOptionSet`.
     #[serde(default)]
     pub copy_from: Option<String>,
+    /// Effective debuggability flag from `buildOption.debuggable`.
+    #[serde(default)]
+    pub debuggable: Option<bool>,
     /// HAR representation: original, obfuscation, or bytecode.
     #[serde(default)]
     pub artifact_type: Option<String>,
@@ -927,6 +933,7 @@ impl<'a> BuildOptionDecoder<'a> {
             .map(|path| self.resolve_path(path));
 
         Ok(arkdown_core::BuildOption {
+            debuggable: self.raw.and_then(|option| option.debuggable),
             strict_mode,
             ark_options,
             res_options,
@@ -1447,6 +1454,51 @@ impl BuildOptionProfileInventory {
             .and_then(|profile| profile.target_artifact_name(target_name))
     }
 
+    /// Return whether any declared module target resolves to non-debuggable
+    /// (`debuggable == false`) for the selected product and build mode.
+    ///
+    /// Used by startup session discovery (`BuildSessionBuilder`) so ArkGuard
+    /// SDK whitelist inputs are captured once whenever any module target can
+    /// execute release-like obfuscation (including custom modes with
+    /// `debuggable: false` in `app.buildModeSet` or module `buildOptionSet`).
+    pub fn any_module_target_non_debuggable(
+        &self,
+        product_name: &str,
+        build_mode: &arkdown_core::BuildMode,
+    ) -> bool {
+        let mode_name = build_mode.as_str();
+        for module_name in self.modules.keys() {
+            let mut target_names = self
+                .declared_targets(module_name)
+                .into_iter()
+                .map(|target| target.name)
+                .collect::<Vec<_>>();
+            if !target_names.iter().any(|name| name == "default") {
+                target_names.push("default".to_string());
+            }
+            for target_name in target_names {
+                let Ok(value) = EffectiveModuleBuildOptionResolver::new(
+                    self,
+                    module_name,
+                    product_name,
+                    mode_name,
+                    &target_name,
+                )
+                .resolve_value() else {
+                    continue;
+                };
+                let is_debug = value
+                    .get("debuggable")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or_else(|| build_mode.default_debuggable());
+                if !is_debug {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn module(&self, module_name: &str) -> Result<&ModuleBuildProfileSnapshot, ConfigError> {
         self.modules
             .get(module_name)
@@ -1456,6 +1508,176 @@ impl BuildOptionProfileInventory {
                     "module '{module_name}' is missing from the build-profile inventory"
                 ),
             })
+    }
+}
+
+/// Validates requested build modes against project `app.buildModeSet` and
+/// hvigor's implicit built-in modes (`BuildOptionUtil.validateBuildMode`).
+pub(crate) struct ProjectBuildModeCatalog<'a> {
+    build_mode_set: &'a [RawBuildMode],
+    file: &'a Path,
+}
+
+impl<'a> ProjectBuildModeCatalog<'a> {
+    const IMPLICIT_MODES: [&'static str; 3] = ["debug", "release", "test"];
+
+    pub(crate) fn new(build_mode_set: &'a [RawBuildMode], file: &'a Path) -> Self {
+        Self {
+            build_mode_set,
+            file,
+        }
+    }
+
+    /// Validate that every declared mode name in `app.buildModeSet` matches
+    /// hvigor's project build-profile schema (`^[0-9a-zA-Z_-]+$`) and that
+    /// `requested_mode` is either declared or one of hvigor's implicit modes.
+    pub(crate) fn validate(
+        &self,
+        requested_mode: &arkdown_core::BuildMode,
+    ) -> Result<(), ConfigError> {
+        self.validate_declared_names()?;
+        let available_modes = self.available_modes();
+        let requested = requested_mode.as_str();
+        if available_modes.iter().any(|name| name == requested) {
+            return Ok(());
+        }
+        Err(ConfigError::UnsupportedBuildMode {
+            mode: requested.to_string(),
+            file: self.file.to_path_buf(),
+            available_modes,
+        })
+    }
+
+    fn validate_declared_names(&self) -> Result<(), ConfigError> {
+        for entry in self.build_mode_set {
+            if !Self::is_valid_mode_name(&entry.name) {
+                return Err(ConfigError::ValidationError {
+                    file: self.file.to_path_buf(),
+                    message: format!(
+                        "invalid build mode name '{}' in app.buildModeSet; expected pattern ^[0-9a-zA-Z_-]+$",
+                        entry.name
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn is_valid_mode_name(name: &str) -> bool {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    }
+
+    /// Deterministic deduplicated list of available build modes: declared
+    /// `app.buildModeSet` names in declaration order followed by any implicit
+    /// built-in modes (`debug`, `release`, `test`) not already declared.
+    pub(crate) fn available_modes(&self) -> Vec<String> {
+        let mut modes = Vec::with_capacity(self.build_mode_set.len() + Self::IMPLICIT_MODES.len());
+        for entry in self.build_mode_set {
+            if !modes.iter().any(|existing| existing == &entry.name) {
+                modes.push(entry.name.clone());
+            }
+        }
+        for implicit in Self::IMPLICIT_MODES {
+            if !modes.iter().any(|existing| existing == implicit) {
+                modes.push(implicit.to_string());
+            }
+        }
+        modes
+    }
+}
+
+/// Resolves the project-level effective `BuildOption` for one `(product, buildMode)`
+/// pair.
+///
+/// Upstream correspondence:
+/// - `BuildModeManager.initProjectBuildOptions`: merges lowest-to-highest
+///   `getDefaultBuildModeBuildOpt(mode)` < `app.buildModeSet[mode].buildOption`
+///   < `app.products[product].buildOption`.
+pub(crate) struct ProjectBuildOptionResolver<'a> {
+    profile: &'a BuildProfileValue,
+    project_root: &'a Path,
+    profile_path: &'a Path,
+    product_name: &'a str,
+    build_mode_name: &'a str,
+}
+
+impl<'a> ProjectBuildOptionResolver<'a> {
+    pub(crate) fn new(
+        profile: &'a BuildProfileValue,
+        project_root: &'a Path,
+        profile_path: &'a Path,
+        product_name: &'a str,
+        build_mode_name: &'a str,
+    ) -> Self {
+        Self {
+            profile,
+            project_root,
+            profile_path,
+            product_name,
+            build_mode_name,
+        }
+    }
+
+    pub(crate) fn resolve(&self) -> Result<arkdown_core::BuildOption, ConfigError> {
+        let mut effective = BuildOptionValue::default();
+        if let Some(preset) = BuildOptionPreset::for_build_mode(self.build_mode_name) {
+            effective.merge_layer(Some(&preset), self.project_root);
+        }
+        effective.merge_layer(
+            self.profile.project_build_mode_option(self.build_mode_name),
+            self.project_root,
+        );
+        effective.merge_layer(
+            self.profile.product_build_option(self.product_name),
+            self.project_root,
+        );
+        if let Some(object) = effective.value.as_object_mut() {
+            object.remove("name");
+            object.remove("copyFrom");
+        }
+        let raw: RawBuildOption =
+            serde_json::from_value(effective.value).map_err(|error| ConfigError::ParseError {
+                file: self.profile_path.to_path_buf(),
+                message: error.to_string(),
+            })?;
+        BuildOptionDecoder::new(Some(&raw), self.project_root, self.profile_path).decode()
+    }
+}
+
+/// Upstream `BuildOptionUtil` preset defaults for built-in build modes and
+/// module build options (`getDefaultBuildModeBuildOpt`,
+/// `getDefaultModuleBuildOpt`, `getBuildOptNameFromMapping`).
+struct BuildOptionPreset;
+
+impl BuildOptionPreset {
+    fn default_build_option_name(build_mode_name: &str, target_name: &str) -> &'static str {
+        match build_mode_name {
+            "debug" | "test" if target_name == "ohosTest" => "default",
+            "release" if target_name == "ohosTest" => "default",
+            "debug" | "test" => "debug",
+            "release" => "release",
+            _ => "default",
+        }
+    }
+
+    fn for_build_mode(build_mode_name: &str) -> Option<serde_json::Value> {
+        match build_mode_name {
+            "debug" | "test" => Some(serde_json::json!({ "debuggable": true })),
+            "release" => Some(serde_json::json!({ "debuggable": false })),
+            _ => None,
+        }
+    }
+
+    fn for_module_option(option_name: &str) -> Option<serde_json::Value> {
+        match option_name {
+            "debug" => Some(serde_json::json!({ "debuggable": true, "copyFrom": "default" })),
+            "release" => Some(serde_json::json!({ "debuggable": false, "copyFrom": "default" })),
+            "default" => Some(serde_json::json!({ "debuggable": true })),
+            _ => None,
+        }
     }
 }
 
@@ -1507,8 +1729,24 @@ impl<'a> EffectiveModuleBuildOptionResolver<'a> {
         let module_snapshot = self.inventory.module(self.module_name)?;
         let project = &self.inventory.project;
         let module = module_snapshot.profile.as_ref();
+        let option_name = module
+            .map(|module| module.build_option_name(self.build_mode_name, self.target_name))
+            .unwrap_or_else(|| {
+                BuildOptionPreset::default_build_option_name(self.build_mode_name, self.target_name)
+                    .to_string()
+            });
         let mut effective = BuildOptionValue::default();
 
+        // Upstream `BuildModeManager.initModuleBuildOptionMap` merges
+        // `getDefaultModuleBuildOpt(option_name)` above
+        // `getDefaultBuildModeBuildOpt(build_mode_name)` as the lowest layers,
+        // below explicit project/product/module/target options.
+        if let Some(mode_preset) = BuildOptionPreset::for_build_mode(self.build_mode_name) {
+            effective.merge_layer(Some(&mode_preset), &self.inventory.project_root);
+        }
+        if let Some(module_preset) = BuildOptionPreset::for_module_option(&option_name) {
+            effective.merge_layer(Some(&module_preset), &module_snapshot.root);
+        }
         effective.merge_layer(
             project.project_build_mode_option(self.build_mode_name),
             &self.inventory.project_root,
@@ -1592,7 +1830,10 @@ impl<'a> EffectiveModuleBuildOptionResolver<'a> {
         // always carries the option name when the module did not declare it.
         let option_name = module
             .map(|module| module.build_option_name(self.build_mode_name, self.target_name))
-            .unwrap_or_else(|| self.build_mode_name.to_string());
+            .unwrap_or_else(|| {
+                BuildOptionPreset::default_build_option_name(self.build_mode_name, self.target_name)
+                    .to_string()
+            });
         let name_in_presets = matches!(option_name.as_str(), "default" | "debug" | "release");
         if name_in_presets {
             effective.value = BuildOptionValue::merge_values(
@@ -1604,21 +1845,10 @@ impl<'a> EffectiveModuleBuildOptionResolver<'a> {
         // `getDefaultModuleBuildOpt` then `getDefaultBuildModeBuildOpt` are
         // merged last in `initModuleBuildOptionMap` and only fill keys the
         // resolved option did not already set.
-        let module_preset = match option_name.as_str() {
-            "debug" => serde_json::json!({ "debuggable": true, "copyFrom": "default" }),
-            "release" => serde_json::json!({ "debuggable": false, "copyFrom": "default" }),
-            "default" => serde_json::json!({ "debuggable": true }),
-            _ => serde_json::Value::Null,
-        };
-        if !module_preset.is_null() {
+        if let Some(module_preset) = BuildOptionPreset::for_module_option(&option_name) {
             effective.value = BuildOptionValue::merge_values(&module_preset, &effective.value, "");
         }
-        let mode_preset = match self.build_mode_name {
-            "debug" | "test" => serde_json::json!({ "debuggable": true }),
-            "release" => serde_json::json!({ "debuggable": false }),
-            _ => serde_json::Value::Null,
-        };
-        if !mode_preset.is_null() {
+        if let Some(mode_preset) = BuildOptionPreset::for_build_mode(self.build_mode_name) {
             effective.value = BuildOptionValue::merge_values(&mode_preset, &effective.value, "");
         }
         Ok(effective.value)
@@ -1637,11 +1867,20 @@ impl BuildOptionValue {
 }
 
 #[derive(Debug)]
-struct BuildProfileValue {
-    value: serde_json::Value,
+pub(crate) struct BuildProfileValue {
+    pub(crate) value: serde_json::Value,
 }
 
 impl BuildProfileValue {
+    pub(crate) fn load(root: &Path) -> Result<(Self, PathBuf), ConfigError> {
+        let path = root.join("build-profile.json5");
+        if !path.exists() {
+            return Err(ConfigError::FileNotFound(path));
+        }
+        let content = fs_err::read_to_string(&path)?;
+        Ok((Self::parse(&content, &path)?, path))
+    }
+
     fn from_value(value: serde_json::Value) -> Self {
         Self { value }
     }
@@ -1757,14 +1996,7 @@ impl BuildProfileValue {
         // `getBuildOptNameFromMapping` fallback plus the default binder
         // synthesized by `getOrDefaultBuildModeBinderSet`: the `ohosTest`
         // target always binds to the `default` option set.
-        match build_mode_name {
-            "debug" | "test" if target_name == "ohosTest" => "default",
-            "release" if target_name == "ohosTest" => "default",
-            "debug" | "test" => "debug",
-            "release" => "release",
-            _ => "default",
-        }
-        .to_string()
+        BuildOptionPreset::default_build_option_name(build_mode_name, target_name).to_string()
     }
 
     fn resolve_build_option_set(
@@ -3543,6 +3775,7 @@ mod tests {
                 source: None,
                 build_mode_set: vec![RawBuildMode {
                     name: "release".to_string(),
+                    build_option: None,
                 }],
             },
         ];
@@ -3876,6 +4109,7 @@ mod tests {
                 source: None,
                 build_mode_set: vec![RawBuildMode {
                     name: "release".to_string(),
+                    build_option: None,
                 }],
             },
         ];
@@ -4294,5 +4528,242 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Upstream `BuildModeManager.initModuleBuildOptionMap` & `BuildOptionUtil`:
+    /// custom modes fall back to `"default"` (`debuggable: true`) when unbound,
+    /// honor `app.buildModeSet[mode].buildOption` beneath `product.buildOption`,
+    /// honor `buildModeBinder` bindings to built-in (`release`) or custom
+    /// (`copyFrom`) `buildOptionSet` entries, and report non-debuggable module
+    /// targets via `any_module_target_non_debuggable`.
+    #[test]
+    fn custom_build_mode_effective_module_option_matches_hvigor_merge_precedence() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        let plain_mod = root.join("plain");
+        let bound_release_mod = root.join("bound_release");
+        let bound_custom_mod = root.join("bound_custom");
+        for dir in [&plain_mod, &bound_release_mod, &bound_custom_mod] {
+            std::fs::create_dir_all(dir).expect("create module dir");
+        }
+        std::fs::write(
+            root.join("build-profile.json5"),
+            r#"{
+                app: {
+                    products: [{
+                        name: "default",
+                        buildOption: {
+                            arkOptions: {
+                                buildProfileFields: {
+                                    LAYER: "product"
+                                }
+                            }
+                        }
+                    }],
+                    buildModeSet: [
+                        { name: "debug" },
+                        { name: "stagingDefault" },
+                        {
+                            name: "stagingRel",
+                            buildOption: {
+                                debuggable: false,
+                                arkOptions: {
+                                    buildProfileFields: {
+                                        LAYER: "buildModeSet",
+                                        MODE_ONLY: "stagingRel"
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                },
+                modules: [
+                    { name: "plain", srcPath: "./plain" },
+                    { name: "bound_release", srcPath: "./bound_release" },
+                    { name: "bound_custom", srcPath: "./bound_custom" }
+                ]
+            }"#,
+        )
+        .expect("write project profile");
+        std::fs::write(
+            plain_mod.join("build-profile.json5"),
+            r#"{ apiType: "stageMode", targets: [{ name: "default" }] }"#,
+        )
+        .expect("write plain module profile");
+        std::fs::write(
+            bound_release_mod.join("build-profile.json5"),
+            r#"{
+                apiType: "stageMode",
+                buildOptionSet: [
+                    {
+                        name: "release",
+                        arkOptions: {
+                            obfuscation: {
+                                ruleOptions: { enable: true, files: ["./rules.txt"] }
+                            }
+                        }
+                    }
+                ],
+                buildModeBinder: [
+                    {
+                        buildModeName: "stagingDefault",
+                        mappings: [{ targetName: "default", buildOptionName: "release" }]
+                    }
+                ],
+                targets: [{ name: "default" }]
+            }"#,
+        )
+        .expect("write bound_release module profile");
+        std::fs::write(
+            bound_custom_mod.join("build-profile.json5"),
+            r#"{
+                apiType: "stageMode",
+                buildOptionSet: [
+                    {
+                        name: "baseOpt",
+                        debuggable: false,
+                        arkOptions: {
+                            buildProfileFields: { BASE: "yes", OVERRIDE: "base" }
+                        }
+                    },
+                    {
+                        name: "stagingOpt",
+                        copyFrom: "baseOpt",
+                        arkOptions: {
+                            buildProfileFields: { OVERRIDE: "stagingOpt" }
+                        }
+                    }
+                ],
+                buildModeBinder: [
+                    {
+                        buildModeName: "stagingDefault",
+                        mappings: [{ targetName: "default", buildOptionName: "stagingOpt" }]
+                    }
+                ],
+                targets: [
+                    {
+                        name: "default",
+                        config: {
+                            buildOption: {
+                                arkOptions: {
+                                    buildProfileFields: { TARGET: "winning" }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .expect("write bound_custom module profile");
+
+        let inventory = BuildOptionProfileInventory::load(
+            root,
+            &[
+                arkdown_core::ModuleConfig {
+                    name: "plain".to_string(),
+                    src_path: plain_mod.clone(),
+                    module_type: arkdown_core::OhosModuleType::Har,
+                },
+                arkdown_core::ModuleConfig {
+                    name: "bound_release".to_string(),
+                    src_path: bound_release_mod.clone(),
+                    module_type: arkdown_core::OhosModuleType::Har,
+                },
+                arkdown_core::ModuleConfig {
+                    name: "bound_custom".to_string(),
+                    src_path: bound_custom_mod.clone(),
+                    module_type: arkdown_core::OhosModuleType::Har,
+                },
+            ],
+        )
+        .expect("load inventory");
+
+        // 1. Unbound custom mode without explicit debuggable defaults to debuggable=true ("default" preset).
+        let staging_default = arkdown_core::BuildMode::from_name("stagingDefault");
+        let plain_default = EffectiveModuleBuildOptionResolver::new(
+            &inventory,
+            "plain",
+            "default",
+            "stagingDefault",
+            "default",
+        )
+        .resolve()
+        .expect("resolve plain stagingDefault");
+        assert_eq!(plain_default.debuggable, Some(true));
+        assert!(plain_default.is_debuggable_for(&staging_default));
+
+        // 2. Project buildModeSet.buildOption overrides "default" preset debuggable=false,
+        // while product.buildOption overrides overlapping keys in buildModeSet.
+        let staging_rel = arkdown_core::BuildMode::from_name("stagingRel");
+        let plain_rel = EffectiveModuleBuildOptionResolver::new(
+            &inventory,
+            "plain",
+            "default",
+            "stagingRel",
+            "default",
+        )
+        .resolve()
+        .expect("resolve plain stagingRel");
+        assert_eq!(plain_rel.debuggable, Some(false));
+        assert!(!plain_rel.is_debuggable_for(&staging_rel));
+        let plain_rel_fields = &plain_rel
+            .ark_options
+            .as_ref()
+            .expect("ark_options")
+            .build_profile_fields;
+        assert_eq!(plain_rel_fields["LAYER"], "product");
+        assert_eq!(plain_rel_fields["MODE_ONLY"], "stagingRel");
+
+        // 3. buildModeBinder -> "release" inherits release module preset (debuggable=false) and obfuscation rules.
+        let bound_rel = EffectiveModuleBuildOptionResolver::new(
+            &inventory,
+            "bound_release",
+            "default",
+            "stagingDefault",
+            "default",
+        )
+        .resolve()
+        .expect("resolve bound_release stagingDefault");
+        assert_eq!(bound_rel.debuggable, Some(false));
+        assert!(!bound_rel.is_debuggable_for(&staging_default));
+        let obf = bound_rel
+            .ark_options
+            .as_ref()
+            .and_then(|options| options.obfuscation.as_ref())
+            .expect("release obfuscation");
+        assert!(obf.is_enabled(bound_rel.is_debuggable_for(&staging_default)));
+
+        // 4. buildModeBinder -> custom buildOptionSet with copyFrom + target override.
+        let bound_custom = EffectiveModuleBuildOptionResolver::new(
+            &inventory,
+            "bound_custom",
+            "default",
+            "stagingDefault",
+            "default",
+        )
+        .resolve()
+        .expect("resolve bound_custom stagingDefault");
+        assert_eq!(bound_custom.debuggable, Some(false));
+        let custom_fields = &bound_custom
+            .ark_options
+            .as_ref()
+            .expect("ark_options")
+            .build_profile_fields;
+        assert_eq!(custom_fields["BASE"], "yes");
+        assert_eq!(custom_fields["OVERRIDE"], "stagingOpt");
+        assert_eq!(custom_fields["TARGET"], "winning");
+
+        // 5. Session helper detects non-debuggable module targets even when project mode defaults debuggable=true.
+        assert!(inventory.any_module_target_non_debuggable("default", &staging_default));
+        let plain_only = BuildOptionProfileInventory::load(
+            root,
+            &[arkdown_core::ModuleConfig {
+                name: "plain".to_string(),
+                src_path: plain_mod,
+                module_type: arkdown_core::OhosModuleType::Har,
+            }],
+        )
+        .expect("load plain-only inventory");
+        assert!(!plain_only.any_module_target_non_debuggable("default", &staging_default));
     }
 }

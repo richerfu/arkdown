@@ -41,6 +41,7 @@ fn make_config(use_normalized_ohm_url: bool) -> ArkdownConfig {
             runtime_os: "HarmonyOS".to_string(),
             signing_config: None,
             build_option: BuildOption {
+                debuggable: None,
                 strict_mode: StrictModeConfig {
                     case_sensitive_check: false,
                     use_normalized_ohm_url,

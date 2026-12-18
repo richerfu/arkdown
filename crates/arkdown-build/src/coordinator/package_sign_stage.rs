@@ -148,7 +148,7 @@ impl BuildCoordinator {
                 let symbols = DebugSymbolCollector::new(
                     module.src_path.clone(),
                     module.name.clone(),
-                    config.build_mode.clone(),
+                    module_config.is_debug(),
                     source_map_primary,
                     None,
                     PathBuf::from(&loader_json.cache_path)
@@ -375,6 +375,7 @@ impl BuildCoordinator {
                     .unwrap_or_else(|| Arc::from([]));
                 let native_policy = sanitizer_native_policy
                     .clone()
+                    .with_debug(module_config.is_debug())
                     .with_release_cmake_build_type(
                         args.hvigor_properties.release_cmake_build_type.as_deref(),
                     )
@@ -883,7 +884,7 @@ impl BuildCoordinator {
                             extra_importees: importee_metadata.extra_importees,
                             global_dependencies: importee_metadata.global_dependencies,
                             ignore_resource_patterns,
-                            debug: config.build_mode.is_debuggable(),
+                            debug: module_config.is_debug(),
                             target_name: artifact_target_label.clone(),
                             package_cache_dir: Some(
                                 module_layout.package_har_cache_dir(artifact_target_label),
@@ -943,13 +944,12 @@ impl BuildCoordinator {
                                 // loader_out/ets in debug, including when
                                 // CompileArkTS was skipped. Use that same
                                 // typed handoff for cold and cached builds.
-                                let source_maps_path =
-                                    if matches!(config.build_mode, BuildMode::Release) {
-                                        None
-                                    } else {
-                                        let path = module_layout.loader_out_source_maps();
-                                        path.is_file().then_some(path)
-                                    };
+                                let source_maps_path = if module_config.is_release_like() {
+                                    None
+                                } else {
+                                    let path = module_layout.loader_out_source_maps();
+                                    path.is_file().then_some(path)
+                                };
                                 let delivery_with_install = module_context
                                     .module
                                     .module_json
@@ -1104,9 +1104,9 @@ impl BuildCoordinator {
                                         source_roots: interface_source_roots,
                                         dependencies: interface_dependencies,
                                         dynamic_dependencies: interface_dynamic_dependencies,
-                                        debug: config.build_mode.is_debuggable(),
+                                        debug: module_config.is_debug(),
                                         obfuscated: module_obfuscation
-                                            .is_enabled(&config.build_mode),
+                                            .is_enabled(module_config.is_debug()),
                                     };
                                     let interface_har =
                                         packager.pack_hsp_interface_har(interface_input).map_err(
@@ -1291,7 +1291,7 @@ impl BuildCoordinator {
                     let symbols = DebugSymbolCollector::new(
                         module.src_path.clone(),
                         module.name.clone(),
-                        config.build_mode.clone(),
+                        module_config.is_debug(),
                         source_map_primary,
                         None,
                         PathBuf::from(&loader_json.cache_path)
@@ -1314,7 +1314,7 @@ impl BuildCoordinator {
                         }
                         let should_generate_shared_tgz = module_build_option
                             .generate_shared_tgz
-                            .unwrap_or(matches!(config.build_mode, BuildMode::Release));
+                            .unwrap_or(module_config.is_release_like());
                         if should_generate_shared_tgz {
                             let shared_tgz = packager
                                 .pack_hsp_tgz(HspTgzInput {

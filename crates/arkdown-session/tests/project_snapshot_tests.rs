@@ -20,6 +20,7 @@ fn config(project_root: &std::path::Path, build_version: Option<&str>) -> Arkdow
             runtime_os: "HarmonyOS".to_string(),
             signing_config: None,
             build_option: BuildOption {
+                debuggable: None,
                 strict_mode: StrictModeConfig {
                     case_sensitive_check: false,
                     use_normalized_ohm_url: true,
