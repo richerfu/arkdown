@@ -31,9 +31,9 @@ license = "MIT OR Apache-2.0"
 license-file = "LICENSE"
 
 [workspace.dependencies]
-tsrs_api = { git = "https://github.com/ohos-rs/tsrs.git", rev = "fd5328b12436fdc044724fcfe1cb8896351cd46a" }
-tsrs_core = { git = "https://github.com/ohos-rs/tsrs.git", rev = "fd5328b12436fdc044724fcfe1cb8896351cd46a" }
-tsrs_vfs = { git = "https://github.com/ohos-rs/tsrs.git", rev = "fd5328b12436fdc044724fcfe1cb8896351cd46a" }
+tsrs_api = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
+tsrs_core = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
+tsrs_vfs = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
 # Workspace crates
 arkdown = { path = "crates/arkdown" }
 arkdown-abc = { path = "crates/arkdown-abc" }

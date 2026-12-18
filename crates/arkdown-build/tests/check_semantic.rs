@@ -580,3 +580,141 @@ async fn build_skip_linter_disables_all_or_selected_rules_while_keeping_ts_check
         "{ts_err:#}"
     );
 }
+
+/// Regression for issue #32: an `atomicService` variant of `minimal-hap` must
+/// accept basic ArkUI and OHOS SDK APIs marked `@atomicservice [since 11]` and
+/// build a valid atomicService `.hap`, while still rejecting APIs that lack
+/// `@atomicservice` or carry an expired bounded `@atomicservice [since M - N]`.
+#[tokio::test]
+async fn build_accepts_minimal_hap_atomic_service_and_rejects_unsupported_apis() {
+    use arkdown_build::request::BuildRequest;
+    use std::io::Read;
+
+    let temp = tempfile::tempdir().expect("temporary atomicService fixture");
+    copy_fixture(&repo_root().join("tests/fixtures/minimal-hap"), temp.path())
+        .expect("copy minimal-hap fixture");
+    fs::write(
+        temp.path().join("oh-package.json5"),
+        r#"{"modelVersion":"6.0.0","dependencies":{},"devDependencies":{}}"#,
+    )
+    .expect("write minimal oh-package.json5");
+
+    let app_json5_path = temp.path().join("AppScope/app.json5");
+    let app_json5 = fs::read_to_string(&app_json5_path).expect("read app.json5");
+    let updated_app = app_json5.replacen(
+        "\"bundleName\":",
+        "\"bundleType\": \"atomicService\",\n    \"bundleName\":",
+        1,
+    );
+    assert_ne!(updated_app, app_json5, "app.json5 must contain bundleName");
+    fs::write(&app_json5_path, updated_app).expect("set bundleType to atomicService");
+
+    let module_json5_path = temp.path().join("entry/src/main/module.json5");
+    let module_json5 = fs::read_to_string(&module_json5_path).expect("read module.json5");
+    let updated_module =
+        module_json5.replacen("installationFree: false", "installationFree: true", 1);
+    assert_ne!(
+        updated_module, module_json5,
+        "module.json5 must contain installationFree"
+    );
+    fs::write(&module_json5_path, updated_module).expect("set installationFree to true");
+
+    // 1. Unmodified ETS files pass semantic checking and produce an atomicService HAP.
+    CheckApplication::new(CheckRequest {
+        target: "hap".into(),
+        module: None,
+        project: Some(temp.path().to_path_buf()),
+        is_crossplatform: false,
+        ignore_crossplatform_check: false,
+        sdk_plugin_host: sdk_plugin_host(),
+        heap_reclaimer: None,
+    })
+    .execute()
+    .expect("minimal-hap atomicService variant must pass native SDK checking");
+
+    let build_output = arkdown_build::BuildService::new(BuildRequest {
+        project: Some(temp.path().to_path_buf()),
+        target: "hap".into(),
+        mode: "debug".into(),
+        cache: false,
+        disable_abc_cache: true,
+        sdk_plugin_host: sdk_plugin_host(),
+        ..Default::default()
+    })
+    .execute()
+    .await
+    .expect("minimal-hap atomicService variant must build a HAP");
+
+    let hap_path = build_output
+        .artifact_paths
+        .iter()
+        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("hap"))
+        .expect("build output must include a .hap artifact");
+    let mut archive =
+        zip::ZipArchive::new(fs::File::open(hap_path).expect("open built .hap")).expect("read zip");
+    let mut module_json_text = String::new();
+    archive
+        .by_name("module.json")
+        .expect("module.json inside .hap")
+        .read_to_string(&mut module_json_text)
+        .expect("read module.json");
+    let module_json: serde_json::Value =
+        serde_json::from_str(&module_json_text).expect("parse module.json");
+    assert_eq!(module_json["app"]["bundleType"], "atomicService");
+    assert_eq!(module_json["module"]["installationFree"], true);
+
+    let mut pack_info_text = String::new();
+    archive
+        .by_name("pack.info")
+        .expect("pack.info inside .hap")
+        .read_to_string(&mut pack_info_text)
+        .expect("read pack.info");
+    let pack_info: serde_json::Value =
+        serde_json::from_str(&pack_info_text).expect("parse pack.info");
+    assert_eq!(pack_info["summary"]["app"]["bundleType"], "atomicService");
+    assert_eq!(
+        pack_info["summary"]["modules"][0]["distro"]["installationFree"],
+        true
+    );
+
+    // 2. Genuinely unsupported APIs (missing @atomicservice or expired bounded
+    //    @atomicservice [since 11 - 11]) must still be rejected with TS28007 11706010.
+    let index_path = temp.path().join("entry/src/main/ets/pages/Index.ets");
+    let original_index = fs::read_to_string(&index_path).expect("read Index.ets");
+    let unsupported_index = original_index.replacen(
+        "Text(this.message)",
+        "GridContainer() {}\n        RichText(this.message)\n        Text(this.message)",
+        1,
+    );
+    assert_ne!(unsupported_index, original_index);
+    fs::write(&index_path, unsupported_index).expect("inject unsupported atomicService APIs");
+
+    let error = CheckApplication::new(CheckRequest {
+        target: "hap".into(),
+        module: None,
+        project: Some(temp.path().to_path_buf()),
+        is_crossplatform: false,
+        ignore_crossplatform_check: false,
+        sdk_plugin_host: sdk_plugin_host(),
+        heap_reclaimer: None,
+    })
+    .execute()
+    .expect_err("unsupported atomicService APIs must still fail semantic checking");
+    let diagnostics = format!("{error:#}");
+    assert!(
+        diagnostics.contains("11706010#'GridContainer' can't support atomicservice application."),
+        "missing @atomicservice API must fail; diagnostics:\n{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("11706010#'RichText' can't support atomicservice application."),
+        "expired bounded @atomicservice [since 11 - 11] API must fail; diagnostics:\n{diagnostics}"
+    );
+    for supported in ["'Entry'", "'Component'", "'Text'", "'UIAbility'", "'hilog'"] {
+        assert!(
+            !diagnostics.contains(&format!(
+                "11706010#{supported} can't support atomicservice application."
+            )),
+            "supported API {supported} must not trigger 11706010; diagnostics:\n{diagnostics}"
+        );
+    }
+}
