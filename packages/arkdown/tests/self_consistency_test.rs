@@ -235,6 +235,7 @@ impl SelfConsistencyOracle {
         enable_zig: false,
         preview: false,
         check_entry: false,
+        debug_line: false,
         is_crossplatform: false,
         ignore_crossplatform_check: false,
         skip_checker: false,

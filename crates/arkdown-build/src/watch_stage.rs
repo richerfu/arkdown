@@ -90,6 +90,7 @@ pub(super) struct WatchStageInput {
     /// When `true`, only `src/main/resources/` directories are watched.
     pub(super) preview_mode: bool,
     pub(super) check_entry: bool,
+    pub(super) debug_line: bool,
     /// Persistent Hvigor HotReloadArkTS worker semantics.
     pub(super) hot_reload_mode: bool,
 }
@@ -174,6 +175,7 @@ impl WatchStageInput {
             action: args.action,
             preview_mode,
             check_entry: args.check_entry,
+            debug_line: args.debug_line,
             hot_reload_mode,
         }
     }
@@ -195,6 +197,7 @@ impl WatchStage {
         let session = input.session;
         let preview_mode = input.preview_mode;
         let check_entry = input.check_entry;
+        let debug_line = input.debug_line;
         let target = input.target;
         let mode = input.mode;
         let analyze = input.analyze;
@@ -375,6 +378,7 @@ impl WatchStage {
                     enable_zig,
                     preview: false,
                     check_entry,
+                    debug_line,
                     preview_transform_mode: preview_mode,
                     disable_abc_cache,
                     cache_file: cache_file.clone(),

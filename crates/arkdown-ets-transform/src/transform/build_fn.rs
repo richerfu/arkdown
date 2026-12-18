@@ -18,7 +18,7 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use arkdown_path::HvigorModulePath;
 
 use crate::error::{DiagnosticSeverity, EtsTransformError};
-use crate::source_map::offset_to_line_col;
+use crate::source_map::{offset_to_line_col, SourceMapLineOffsets};
 use crate::transform::component_analysis::{ExtendAttributeIndex, ExtendAttributeKind};
 use crate::transform::component_meta::{
     ArkuiRuntimeComponentKind, ArkuiRuntimeNames, ComponentMetadata,
@@ -484,6 +484,13 @@ impl<'a> VisitMut<'a> for ExtendBodyStatementRewriter<'a, '_> {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DebugLineOptions {
+    pub(crate) enabled: bool,
+    pub(crate) file_path: Arc<str>,
+    pub(crate) pkg_name: Option<Arc<str>>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BuildBodyPlan<'a> {
     body: Option<&'a FunctionBody<'a>>,
@@ -501,6 +508,7 @@ pub struct BuildBodyPlan<'a> {
     api_version: u32,
     module_name: Option<Arc<str>>,
     xcomponent_module_identity: Option<Arc<str>>,
+    debug_line: DebugLineOptions,
     context_kind: BuildBodyContextKind,
     current_component_reusable: bool,
     custom_component_base_name: &'static str,
@@ -676,6 +684,7 @@ impl<'a> BuildBodyPlan<'a> {
             api_version: 1,
             module_name: inputs.module_name,
             xcomponent_module_identity: None,
+            debug_line: DebugLineOptions::default(),
             context_kind,
             current_component_reusable,
             custom_component_base_name,
@@ -741,6 +750,11 @@ impl<'a> BuildBodyPlan<'a> {
         self
     }
 
+    pub(crate) fn with_debug_line(mut self, debug_line: DebugLineOptions) -> Self {
+        self.debug_line = debug_line;
+        self
+    }
+
     fn context(&self) -> BuildContext {
         let mut context = match &self.context_kind {
             BuildBodyContextKind::Component => BuildContext::default(),
@@ -784,11 +798,55 @@ enum BuildBodyContextKind {
 
 struct BuildBodyAstLowerer<'a, 'plan> {
     plan: &'plan BuildBodyPlan<'a>,
+    line_offsets: Option<SourceMapLineOffsets>,
 }
 
 impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
     fn new(plan: &'plan BuildBodyPlan<'a>) -> Self {
-        Self { plan }
+        let line_offsets = plan
+            .debug_line
+            .enabled
+            .then(|| SourceMapLineOffsets::new(&plan.source_text));
+        Self { plan, line_offsets }
+    }
+
+    /// Mirrors `process_component_build.ts::processDebug` and `createDebugLineArgs`.
+    fn debug_line_statement<'b>(
+        &self,
+        ast: &AstBuilder<'b>,
+        component_name: &str,
+        component_span: Span,
+        context: &BuildContext,
+    ) -> Option<Statement<'b>> {
+        if !self.plan.debug_line.enabled
+            || component_name.is_empty()
+            || context
+                .component_metadata
+                .is_no_debug_line_component(component_name)
+        {
+            return None;
+        }
+        let line_offsets = self.line_offsets.as_ref()?;
+        let (line, col) = line_offsets.line_col_utf16(&self.plan.source_text, component_span.start);
+        let debug_info = format!(
+            "{}({}:{})",
+            self.plan.debug_line.file_path,
+            line + 1,
+            col + 1
+        );
+        let pkg_name = self
+            .plan
+            .debug_line
+            .pkg_name
+            .as_deref()
+            .filter(|pkg_name| !pkg_name.is_empty());
+        Some(ComponentCallStatementEmitter::debug_line(
+            ast,
+            component_name,
+            &debug_info,
+            pkg_name,
+            context.runtime_names(),
+        ))
     }
 
     fn statements<'b>(
@@ -1154,6 +1212,16 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             context,
             component.callee.span(),
         ));
+        let debug_line_stmt =
+            self.debug_line_statement(ast, &name, component.callee.span(), context);
+        let trailing_debug_line = if component_kind.places_debug_line_after_attrs() {
+            debug_line_stmt
+        } else {
+            if let Some(debug_line_stmt) = debug_line_stmt {
+                creation_stmts.push(debug_line_stmt);
+            }
+            None
+        };
         let resolved_attrs = self.component_chain_attributes(component, context)?;
         LeafAttributeStatementEmitter::new(
             &name,
@@ -1162,7 +1230,12 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         )
-        .push_statements(&mut creation_stmts, ast, allocator);
+        .push_statements_with_trailing(
+            &mut creation_stmts,
+            trailing_debug_line,
+            ast,
+            allocator,
+        );
         statements.push(context.observe_component_creation(
             AstBuilder::new(allocator),
             &name,
@@ -1207,6 +1280,8 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             child_body,
             component.callee.span(),
         ));
+        let debug_line_stmt =
+            self.debug_line_statement(ast, name, component.callee.span(), context);
         let resolved_attrs = self.component_chain_attributes(component, context)?;
         LeafAttributeStatementEmitter::new(
             name,
@@ -1215,7 +1290,12 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         )
-        .push_statements(&mut creation_stmts, ast, allocator);
+        .push_statements_with_trailing(
+            &mut creation_stmts,
+            debug_line_stmt,
+            ast,
+            allocator,
+        );
         statements.push(context.observe_component_creation(
             AstBuilder::new(allocator),
             name,
@@ -1302,6 +1382,16 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                 builder_body,
             ),
         );
+        let debug_line_stmt =
+            self.debug_line_statement(ast, name, component.callee.span(), context);
+        let trailing_debug_line = if component_kind.places_debug_line_after_attrs() {
+            debug_line_stmt
+        } else {
+            if let Some(debug_line_stmt) = debug_line_stmt {
+                creation_stmts.push(debug_line_stmt);
+            }
+            None
+        };
         let resolved_attrs = self.component_chain_attributes(component, context)?;
         LeafAttributeStatementEmitter::new(
             name,
@@ -1310,7 +1400,12 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         )
-        .push_statements(&mut creation_stmts, ast, allocator);
+        .push_statements_with_trailing(
+            &mut creation_stmts,
+            trailing_debug_line,
+            ast,
+            allocator,
+        );
         statements.push(context.observe_component_creation(
             AstBuilder::new(allocator),
             name,
@@ -1441,6 +1536,15 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         ));
+        let debug_line_stmt = self.debug_line_statement(ast, &lc.name, lc.component_span, context);
+        let trailing_debug_line = if component_kind.places_debug_line_after_attrs() {
+            debug_line_stmt
+        } else {
+            if let Some(debug_line_stmt) = debug_line_stmt {
+                creation_stmts.push(debug_line_stmt);
+            }
+            None
+        };
         LeafAttributeStatementEmitter::new(
             &lc.name,
             lc.component_span,
@@ -1448,7 +1552,12 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         )
-        .push_statements(&mut creation_stmts, ast, allocator);
+        .push_statements_with_trailing(
+            &mut creation_stmts,
+            trailing_debug_line,
+            ast,
+            allocator,
+        );
         statements.push(context.observe_component_creation(
             AstBuilder::new(allocator),
             &lc.name,
@@ -1962,12 +2071,19 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         block_body.push(IterationAstStatement::lazy_list_item_creation(
             ast, allocator, component, context,
         ));
+        let debug_line_stmt = self.debug_line_statement(
+            ast,
+            &context.runtime_names().component_list_item,
+            component.callee.span(),
+            context,
+        );
         block_body.push(
             IterationComponent::new(component).lazy_list_item_creation2_statement(
                 ast,
                 allocator,
                 &resolved_attrs,
                 &self.plan.builder_methods,
+                debug_line_stmt,
                 context,
             )?,
         );
@@ -2041,6 +2157,8 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &component.arguments,
             context,
         ));
+        let debug_line_stmt =
+            self.debug_line_statement(ast, component_name, component.callee.span(), context);
         let resolved_attrs = self.component_chain_attributes(component, context)?;
         LeafAttributeStatementEmitter::new(
             component_name,
@@ -2049,7 +2167,12 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             &self.plan.builder_methods,
             context,
         )
-        .push_statements(&mut item_creation_body, ast, allocator);
+        .push_statements_with_trailing(
+            &mut item_creation_body,
+            debug_line_stmt,
+            ast,
+            allocator,
+        );
 
         let mut block_body = OxcVec::new_in(&allocator);
         block_body.push(IterationAstStatement::const_arrow_function(

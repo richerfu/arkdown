@@ -34,6 +34,7 @@ pub struct CompileEnvKeyBuilder<'a> {
     pub arkts_language_version: arkdown_core::ArktsLanguageVersion,
     pub preview_mode: bool,
     pub check_entry: bool,
+    pub debug_line: bool,
     pub is_crossplatform: bool,
     pub ignore_crossplatform_check: bool,
     pub ui_transform_optimization: bool,
@@ -60,6 +61,7 @@ impl<'a> CompileEnvKeyBuilder<'a> {
             arkts_language_version,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             is_crossplatform: false,
             ignore_crossplatform_check: false,
             ui_transform_optimization: false,
@@ -74,6 +76,11 @@ impl<'a> CompileEnvKeyBuilder<'a> {
 
     pub fn with_check_entry(mut self, check_entry: bool) -> Self {
         self.check_entry = check_entry;
+        self
+    }
+
+    pub fn with_debug_line(mut self, debug_line: bool) -> Self {
+        self.debug_line = debug_line;
         self
     }
 
@@ -102,7 +109,7 @@ impl<'a> CompileEnvKeyBuilder<'a> {
         let compiler_cache_path = arkdown_cache::compiler_cache_path(&self.loader_json.cache_path);
 
         Ok(format!(
-      "{}#target={}#buildMode={}#debuggable={}#useSourceHash={}#arkts={}#preview={}#checkEntry={}#crossplatform={}#ignoreCrossplatformCheck={}#uiTransformOptimization={}#useGetCurrentBundleName={}",
+      "{}#target={}#buildMode={}#debuggable={}#useSourceHash={}#arkts={}#preview={}#checkEntry={}#debugLine={}#crossplatform={}#ignoreCrossplatformCheck={}#uiTransformOptimization={}#useGetCurrentBundleName={}",
       arkdown_cache::CompileEnv::from_plan(
         self.config.sdk_config.compile_sdk_version.clone(),
         self.config.product.compatible_sdk_version.clone(),
@@ -120,6 +127,7 @@ impl<'a> CompileEnvKeyBuilder<'a> {
       self.arkts_language_version,
       self.preview_mode,
       self.check_entry,
+      self.debug_line,
       self.is_crossplatform,
       self.ignore_crossplatform_check,
       self.ui_transform_optimization,

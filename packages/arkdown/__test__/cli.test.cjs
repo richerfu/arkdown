@@ -25,6 +25,7 @@ test('package CLI parses native build options and explicit ArkTS 1.2', () => {
     '--analyze',
     'trace',
     '--check-entry',
+    '--debug-line',
     '--crossplatform',
     '--ignore-crossplatform-check',
     '--skip-checker',
@@ -37,10 +38,12 @@ test('package CLI parses native build options and explicit ArkTS 1.2', () => {
     action: 'device-test',
     analyze: 'trace',
     checkEntry: true,
+    debugLine: true,
     isCrossplatform: true,
     ignoreCrossplatformCheck: true,
     skipChecker: true,
   })
+  assert.equal(cli.parseBuildArgs(['--project', '/tmp/app']).debugLine, undefined)
 })
 
 test('package CLI validates typed reload and QuickFix actions', () => {

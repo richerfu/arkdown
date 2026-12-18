@@ -29,6 +29,7 @@ const BUILD_FLAG_OPTIONS = new Map([
   ['--watch', 'watch'],
   ['--preview', 'preview'],
   ['--check-entry', 'checkEntry'],
+  ['--debug-line', 'debugLine'],
   ['--coverage', 'coverage'],
   ['--ohos-debug-asan', 'ohosDebugAsan'],
   ['--ohos-enable-hwasan', 'ohosEnableHwasan'],
@@ -673,6 +674,7 @@ Options:
   --watch             Rebuild on changes.
   --preview           Preview resource rebuild mode.
   --check-entry       Require exactly one @Entry on the previewed page.
+  --debug-line        Emit ArkUI Inspector debugLine source locations on system components.
   --coverage          Instrument generated JavaScript for coverage.
   --ohos-debug-asan   Enable AddressSanitizer for the generated package.
   --ohos-enable-hwasan

@@ -128,6 +128,7 @@ fn graph_plan(root: &Path, entry: &Path) -> BundlePlan {
         output_target: OutputTarget::Hap,
         preview_mode: false,
         check_entry: false,
+        debug_line: false,
         shim_missing_exports_override: None,
         treeshake_override: Some(false),
         context_override: None,

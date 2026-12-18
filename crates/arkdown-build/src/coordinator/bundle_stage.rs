@@ -291,6 +291,7 @@ impl BuildCoordinator {
                     || matches!(config.output_target, arkdown_core::OutputTarget::Preview),
             )
             .with_check_entry(args.check_entry)
+            .with_debug_line(args.debug_line)
             .with_crossplatform(args.is_crossplatform, args.ignore_crossplatform_check)
             .with_ui_transform_optimization(args.ui_transform_optimization)
             .with_use_get_current_bundle_name(args.integrated_hsp_use_get_current_bundle_name)
@@ -630,6 +631,7 @@ impl BuildCoordinator {
             .build();
             bundle_plan.preview_mode |= args.preview || args.preview_transform_mode;
             bundle_plan.check_entry = args.check_entry;
+            bundle_plan.debug_line = args.debug_line;
             bundle_plan.cache = arkdown::BundleCachePolicy {
                 cache_directory: Some(
                     module_layout

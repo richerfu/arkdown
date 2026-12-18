@@ -404,6 +404,9 @@ pub struct BundlePlan {
     pub preview_mode: bool,
     /// Preview validation override matching source `projectConfig.checkEntry`.
     pub check_entry: bool,
+    /// Emit ArkUI Inspector `.debugLine(...)` calls on system components
+    /// (`projectConfig.enableDebugLine`).
+    pub debug_line: bool,
     /// Override `shimMissingExports` from `arkdown.config.toml` (or its legacy
     /// JSON fallback).
     ///
@@ -531,6 +534,7 @@ mod tests {
             output_target: OutputTarget::Hap,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             shim_missing_exports_override: None,
             treeshake_override: None,
             context_override: None,

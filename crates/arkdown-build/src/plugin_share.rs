@@ -151,7 +151,7 @@ impl<'a> HvigorCompilePluginShareBuilder<'a> {
             coverage_enabled: self.coverage_enabled,
             coverage_path_filter: self.args.coverage_path_filter.as_deref(),
             coverage_mode: self.args.coverage_mode.as_deref(),
-            debug_line: false,
+            debug_line: self.args.debug_line,
             preview_mode: self.args.preview,
             check_entry: self.args.check_entry,
             watch_mode,

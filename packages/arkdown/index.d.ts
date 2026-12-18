@@ -373,6 +373,8 @@ export interface BuildConfig {
   watch?: boolean
   preview?: boolean
   checkEntry?: boolean
+  /** Emit ArkUI Inspector `.debugLine(...)` calls on system components. */
+  debugLine?: boolean
   coverage?: boolean
   scope?: string
   ohosTestCoverage?: boolean

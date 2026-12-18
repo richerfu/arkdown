@@ -417,6 +417,42 @@ impl TransformSourceSnapshot {
         self
     }
 
+    /// Resolve the owning dependency package name for `path` using deterministic
+    /// longest-prefix matching against indexed package roots (no filesystem I/O).
+    ///
+    /// Mirrors `module-meta-info-plugin.js` assigning `moduleInfo.meta.pkgName`
+    /// so `debugLine` and `autoLazyImport` attribute files in dependency HARs
+    /// to their owning package rather than the entry module.
+    pub(crate) fn owning_package_name(&self, path: &Path) -> Option<String> {
+        if self.package_roots.is_empty() {
+            return None;
+        }
+        let normalized = lexical_normalize(path);
+        let canonical = self.canonical_source_path(path);
+        let mut best: Option<(usize, usize, &str)> = None;
+        for (pkg_name, root) in self.package_roots.iter() {
+            let matched = normalized.starts_with(root)
+                || canonical.is_some_and(|canonical_path| canonical_path.starts_with(root));
+            if !matched {
+                continue;
+            }
+            let component_count = root.components().count();
+            let byte_len = root.as_os_str().len();
+            let is_better = match best {
+                None => true,
+                Some((best_components, best_len, best_name)) => {
+                    (component_count, byte_len) > (best_components, best_len)
+                        || ((component_count, byte_len) == (best_components, best_len)
+                            && pkg_name.as_str() < best_name)
+                }
+            };
+            if is_better {
+                best = Some((component_count, byte_len, pkg_name.as_str()));
+            }
+        }
+        best.map(|(_, _, name)| name.to_string())
+    }
+
     pub(crate) fn resolve_relative_with_declarations(
         &self,
         importer: &Path,

@@ -46,6 +46,23 @@ impl<'a> HvigorModulePath<'a> {
         Self::path_without_extension(&relative, Self::ETS_SEGMENT)
     }
 
+    /// Compute SDK `process_component_build.ts::processDebug` relative path for
+    /// `Component.debugLine("<path>(<line>:<col>)"[, "<pkgName>"])`.
+    ///
+    /// Upstream evaluates `path.relative(projectConfig.projectRootPath, fileName.replace(/\.ts$/, ''))`
+    /// so `.ets` suffixes are preserved while `.ts` / `.ets.ts` strip trailing `.ts`.
+    pub fn debug_line_path(&self, project_root: &Path) -> String {
+        let trimmed = self.id.strip_suffix(".ts").unwrap_or(self.id);
+        let source_path = Path::new(trimmed);
+        let source_path = if source_path.has_root() {
+            source_path.to_path_buf()
+        } else {
+            project_root.join(source_path)
+        };
+        let relative = Self::relative_path(project_root, &source_path);
+        ArtifactPathSerializer::rel_to_slash(&relative)
+    }
+
     pub fn extensionless_path(&self, extension: &str) -> String {
         Self::path_without_extension(Path::new(self.id), extension)
     }
@@ -203,6 +220,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn debug_line_path_preserves_ets_and_strips_trailing_ts() {
+        let ets = HvigorModulePath::new("/project/entry/src/main/ets/pages/Index.ets");
+        assert_eq!(
+            ets.debug_line_path(Path::new("/project")),
+            "entry/src/main/ets/pages/Index.ets"
+        );
+
+        let ets_ts = HvigorModulePath::new("/project/entry/src/main/ets/pages/Index.ets.ts");
+        assert_eq!(
+            ets_ts.debug_line_path(Path::new("/project")),
+            "entry/src/main/ets/pages/Index.ets"
+        );
+
+        let ts = HvigorModulePath::new("/project/entry/src/main/ets/pages/Helper.ts");
+        assert_eq!(
+            ts.debug_line_path(Path::new("/project")),
+            "entry/src/main/ets/pages/Helper"
+        );
+
+        let external = HvigorModulePath::new("/sibling/shared/src/main/ets/Card.ets");
+        assert_eq!(
+            external.debug_line_path(Path::new("/project")),
+            "../sibling/shared/src/main/ets/Card.ets"
+        );
+
+        let relative = HvigorModulePath::new("entry/src/main/ets/pages/Index.ets");
+        assert_eq!(
+            relative.debug_line_path(Path::new("/project")),
+            "entry/src/main/ets/pages/Index.ets"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn dependency_entry_page_path_uses_slashes_on_windows() {
@@ -215,6 +265,11 @@ mod tests {
                 Path::new(r"C:\project"),
             ),
             "../../../../oh_modules/appmock/src/main/ets/pages/Index"
+        );
+
+        assert_eq!(
+            page.debug_line_path(Path::new(r"C:\project")),
+            "oh_modules/appmock/src/main/ets/pages/Index.ets"
         );
     }
 }

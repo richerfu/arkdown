@@ -61,7 +61,8 @@ use crate::source::{ArktsSourceLanguageDetector, CompileArktsSourceType, Transfo
 use crate::transform::annotation::AnnotationLowerer;
 use crate::transform::api_available::{ApiAvailableLowerer, ApiAvailableTransformOptions};
 use crate::transform::build_fn::{
-    BuildBodyInfo, BuildBodyPlan, BuildBodySharedInputs, ExtendBodyPlan, StylesMethodInfo,
+    BuildBodyInfo, BuildBodyPlan, BuildBodySharedInputs, DebugLineOptions, ExtendBodyPlan,
+    StylesMethodInfo,
 };
 pub(crate) use crate::transform::build_fn::{
     CustomComponentGeneration, CustomComponentInfo, CustomComponentPropertyKind,
@@ -175,6 +176,9 @@ pub struct TransformOptions {
     /// Preview's `projectConfig.checkEntry` override. Kept explicit because it
     /// changes entry/preview validation independently of preview mode.
     pub check_entry: bool,
+    /// Emit `<Component>.debugLine("<relPath>(<line>:<col>)"[, "<pkgName>"])`
+    /// on system components for ArkUI Inspector (`projectConfig.enableDebugLine`).
+    pub debug_line: bool,
     /// Whether Stage model partial update is enabled (API >= 9).
     ///
     /// Defaults to `true`; set to `false` only for FA model / JSBUNDLE builds,
@@ -230,6 +234,7 @@ impl Default for TransformOptions {
             entry_source: false,
             preview_mode: false,
             check_entry: false,
+            debug_line: false,
             partial_update: true,
             checker_mode: CheckerMode::Oxc,
             auto_lazy_import: false,
@@ -968,6 +973,7 @@ struct ArktsStatementTransformer<'a, 'b> {
     extend_attributes: Arc<ExtendAttributeIndex>,
     global_styles: Vec<StylesMethodInfo<'b>>,
     hvigor_source_id: Arc<str>,
+    debug_line: DebugLineOptions,
     module_name: Option<Arc<str>>,
     has_local_builder_in_file: bool,
 }
@@ -989,6 +995,21 @@ struct ArktsStatementTransformerInput<'a, 'b> {
 
 impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
     fn new(input: ArktsStatementTransformerInput<'a, 'b>) -> Self {
+        let debug_line = if input.options.debug_line {
+            let file_path = TransformSourcePath::new(input.id).debug_line_path(input.options);
+            DebugLineOptions {
+                enabled: true,
+                file_path: Arc::from(file_path),
+                pkg_name: input
+                    .options
+                    .pkg_name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .map(Arc::from),
+            }
+        } else {
+            DebugLineOptions::default()
+        };
         Self {
             allocator: input.allocator,
             source_text: Arc::from(input.source_text),
@@ -1001,6 +1022,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
             extend_attributes: input.extend_attributes,
             global_styles: input.global_styles,
             hvigor_source_id: Arc::from(input.hvigor_source_id),
+            debug_line,
             module_name: input.options.module_name.as_deref().map(Arc::from),
             has_local_builder_in_file: input.has_local_builder_in_file,
         }
@@ -1054,6 +1076,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
             self.has_local_builder_in_file,
             self.simple_type_context,
             self.options.api_version,
+            self.debug_line.clone(),
         )
         .lower()
         {
@@ -1310,6 +1333,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
                     self.options.bundle_name.as_deref(),
                     self.module_name.as_deref(),
                 )
+                .with_debug_line(self.debug_line.clone())
                 .with_type_facts(
                     self.simple_type_context.file_facts(),
                     self.options.api_version,
@@ -1570,6 +1594,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
                         self.options.bundle_name.as_deref(),
                         self.module_name.as_deref(),
                     )
+                    .with_debug_line(self.debug_line.clone())
                     .with_shared_extend_attributes(Arc::clone(&self.extend_attributes))
                     .with_type_facts(
                         self.simple_type_context.file_facts(),
@@ -1635,6 +1660,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
                         self.options.bundle_name.as_deref(),
                         self.module_name.as_deref(),
                     )
+                    .with_debug_line(self.debug_line.clone())
                     .with_shared_extend_attributes(Arc::clone(&self.extend_attributes))
                     .with_type_facts(
                         self.simple_type_context.file_facts(),
@@ -1683,6 +1709,7 @@ impl<'a, 'b> ArktsStatementTransformer<'a, 'b> {
                         self.options.bundle_name.as_deref(),
                         self.module_name.as_deref(),
                     )
+                    .with_debug_line(self.debug_line.clone())
                     .with_shared_extend_attributes(Arc::clone(&self.extend_attributes))
                     .with_type_facts(
                         self.simple_type_context.file_facts(),
@@ -2496,6 +2523,14 @@ impl<'a> TransformSourcePath<'a> {
         }
 
         self.id.to_string()
+    }
+
+    fn debug_line_path(&self, options: &TransformOptions) -> String {
+        if let Some(project_root) = &options.project_root {
+            return HvigorModulePath::new(self.id).debug_line_path(project_root);
+        }
+        let trimmed = self.id.strip_suffix(".ts").unwrap_or(self.id);
+        ArtifactPathSerializer::rel_to_slash(Path::new(trimmed))
     }
 }
 
