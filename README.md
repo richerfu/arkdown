@@ -272,12 +272,17 @@ DevEco-bundled `hvigorw` executable, as described above.
 
 ### Release
 
-Update `packages/arkdown/package.json` and `packages/arkdown/Cargo.toml`, then
-run `pnpm exec napi version` from `packages/arkdown` to synchronize the
-generated platform manifests. A push to `main` whose head commit starts with
-`chore(release): publish` builds, tests, and publishes all four npm packages
-from the `CI` workflow. Prereleases and dry runs use the `CI` workflow dispatch
-inputs `publish_package`, `dist_tag`, `version`, and `dry_run`.
+Update the version in `packages/arkdown/package.json` and
+`packages/arkdown/Cargo.toml`. Refresh `Cargo.lock` and its SHA-256 digest in
+`licenses/dependencies.json`. From `packages/arkdown`, run
+`pnpm exec napi build --platform -- --locked` to regenerate the version checks
+in `index.js` and `pnpm exec napi version` to synchronize the platform manifests.
+
+For a stable release, use `release: Publish Arkdown <version>` as the PR title
+and keep it as the squash commit subject. A push to `main` with this prefix
+publishes all four npm packages after the `CI` workflow passes its checks.
+Prereleases and dry runs use the `CI` workflow dispatch inputs
+`publish_package`, `dist_tag`, `version`, and `dry_run`.
 
 The npm trusted publisher for `@ohos-rs/arkdown` and each platform package must
 name `publish.yml` as the workflow file. Publishing stays in that file;

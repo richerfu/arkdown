@@ -63,6 +63,11 @@ test('CI builds, tests, and publishes from one workflow', () => {
   assert.deepEqual(workflow.jobs.publish.needs, ['test-macos-windows', 'test-linux'])
   assert.equal(workflow.jobs.publish.uses, undefined)
   assert.equal(workflow.jobs.publish.permissions['id-token'], 'write')
+  const publishCondition = workflow.jobs.publish.if
+  assert.ok(publishCondition.includes("github.event_name == 'push'"))
+  assert.ok(publishCondition.includes("github.ref == 'refs/heads/main'"))
+  assert.ok(publishCondition.includes("startsWith(github.event.head_commit.message, 'release: Publish Arkdown ')"))
+  assert.ok(publishCondition.includes("github.event_name == 'workflow_dispatch' && inputs.publish_package"))
 
   const publishStep = workflow.jobs.publish.steps.find((step) => step.name === 'Publish to npm')
   assert.match(publishStep.run, /napi pre-publish --no-gh-release -t npm\n/)

@@ -1,7 +1,33 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const test = require('node:test')
+const vm = require('node:vm')
+
+test('the published loader accepts matching platform packages with strict version checks', () => {
+  const manifest = require('../package.json')
+  const loader = fs.readFileSync(require.resolve('../index.js'), 'utf8')
+  // The publish job downloads the binaries and ships the checked-in loader.
+  // Resolve only the optional npm package so a local .node cannot mask a stale version.
+  for (const target of ['darwin-arm64', 'linux-x64-gnu', 'win32-x64-msvc']) {
+    const [platform, arch] = target.split('-')
+    const name = `${manifest.name}-${target}`
+    const binding = {}
+    const module = { exports: {} }
+    vm.runInNewContext(loader, {
+      module,
+      process: { platform, arch, env: { NAPI_RS_ENFORCE_VERSION_CHECK: '1' } },
+      require(id) {
+        if (id === 'node:fs') return { readFileSync: () => 'glibc' }
+        if (id === name) return binding
+        if (id === `${name}/package.json`) return { version: manifest.version }
+        throw new Error(`Unexpected import: ${id}`)
+      },
+    })
+    assert.equal(module.exports, binding, target)
+  }
+})
 
 test('runtime entry forwards native config and a normalized plugin ABI', async (context) => {
   const indexPath = require.resolve('../index.js')
