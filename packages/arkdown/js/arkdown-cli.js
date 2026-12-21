@@ -3,16 +3,19 @@
 const packageManifest = require('../package.json')
 const { TerminalColors } = require('./build-logger.js')
 
-const BUILD_VALUE_OPTIONS = new Map([
+const PROJECT_VALUE_OPTIONS = new Map([
   ['--project', 'project'],
   ['--target', 'target'],
   ['--mode', 'mode'],
-  ['--action', 'action'],
-  ['--analyze', 'analyze'],
   ['--module', 'module'],
   ['-m', 'module'],
   ['--product', 'product'],
   ['--build-target-name', 'buildTargetName'],
+])
+const BUILD_VALUE_OPTIONS = new Map([
+  ...PROJECT_VALUE_OPTIONS,
+  ['--action', 'action'],
+  ['--analyze', 'analyze'],
   ['--build-version', 'buildVersion'],
   ['--arkts-version', 'arktsVersion'],
   ['--scope', 'scope'],
@@ -306,15 +309,9 @@ class JsCliArgumentParser {
 
   check() {
     const config = {}
-    const values = new Map([
-      ['--project', 'project'],
-      ['--target', 'target'],
-      ['--module', 'module'],
-      ['-m', 'module'],
-    ])
     this.parseValues(
       config,
-      values,
+      PROJECT_VALUE_OPTIONS,
       new Map([
         ['--crossplatform', 'isCrossplatform'],
         ['--ignore-crossplatform-check', 'ignoreCrossplatformCheck'],
@@ -777,15 +774,23 @@ ${formatArktsLinterRulesHelp()}`,
   }
 
   printCheckHelp() {
-    writeStdout(`arkdown check
+    writeStdout(
+      `arkdown check
 
 Options:
   --project <dir>     Project root. Defaults to current directory.
   --target <kind>     Check context: hap, hsp, or har. Defaults to hap.
   --module, -m <name> Scope checking to one module.
+  --product <name>    Product name from build-profile.json5.
+  --build-target-name <name>
+                      Named build-profile target.
+  --mode <mode>       Use debug (default), release, test, or a custom mode
+                      declared in app.buildModeSet.
   --crossplatform     Enable ArkUI-X cross-platform API validation.
   --ignore-crossplatform-check
-                      Downgrade cross-platform API errors to warnings.`)
+                      Downgrade cross-platform API errors to warnings.`,
+      this.output?.stdout,
+    )
   }
 
   printCleanHelp() {

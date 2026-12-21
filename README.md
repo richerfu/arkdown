@@ -138,8 +138,9 @@ disables color; `FORCE_COLOR=0` also disables it, while `FORCE_COLOR=1` enables 
 or redirected output. `NO_COLOR` takes precedence. Color detection is independent for stdout
 and stderr, and `--clearScreen false` does not disable color.
 
-`--target` accepts `hap`, `hsp`, `har`, `app`, or `test`; `--mode` accepts `debug` or `release`. Use `--module`, `--product`,
-or `--build-target-name` to select a more specific build configuration. Run `npx arkdown build --help` for
+`build --target` accepts `hap`, `hsp`, `har`, `app`, or `test`. Both `build` and `check` accept `--mode`
+with `debug` (the default), `release`, `test`, or a name declared in `app.buildModeSet`.
+Use `--module`, `--product`, and `--build-target-name` to select a configuration. Run `npx arkdown build --help` for
 the complete option list. Pass `--enable-zig` to compile native C/C++ sources with `zig cc` and `zig c++`;
 the Zig executable must be available on `PATH`. ArkUI-X builds opt in with `--crossplatform`; add
 `--ignore-crossplatform-check` only when `11706007` should be reported as a warning instead of an error.
@@ -151,7 +152,16 @@ transform type facts: pass `--skip-linter` without a value to disable all linter
 or more rule names (for example `--skip-linter arkts-no-var` or
 `--skip-linter arkts-no-var,arkts-no-any-unknown`) to disable only those rules. Run
 `npx arkdown build --help` for the complete list of built-in ArkTS linter rules. The standalone
-`check` command always performs full validation.
+`check` command always performs full validation. Its `--target` selects the artifact kind
+(`hap` by default, `hsp`, or `har`). Use `--build-target-name` for a named module target.
+For example, to check the `lite` target of the `entry` module for the `pro` product, run
+
+```sh
+npx arkdown check --project . --module entry --target hap --product pro --build-target-name lite --mode release
+```
+
+The equivalent JS call is
+`await check({ project: '.', module: 'entry', target: 'hap', product: 'pro', buildTargetName: 'lite', mode: 'release' })`.
 
 The selected product's `arkTSVersion` chooses ArkTS 1.1 or 1.2; products that
 omit it retain the 1.1 schema default. `--arkts-version` is an explicit build

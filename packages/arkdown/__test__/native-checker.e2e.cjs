@@ -25,6 +25,51 @@ for (const flag of ['--module', '-m']) {
   })
 }
 
+test('check selects the active configuration through JS and the CLI', { skip: !enabled }, async (context) => {
+  const { check } = require('../js/runtime-entry')
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'arkdown-check-config-'))
+  context.after(() => fs.rmSync(project, { recursive: true, force: true }))
+  fs.cpSync(fixture, project, { recursive: true })
+  fs.cpSync(path.resolve(fixture, '../check-configuration'), project, { recursive: true })
+
+  const config = { project, module: 'entry', target: 'hap', product: 'pro', buildTargetName: 'lite', mode: 'release' }
+  await check(config)
+  await assert.rejects(check({ project }), /Cannot find name 'LiteValue'/)
+  await assert.rejects(check({ ...config, product: 'missing' }), /Product 'missing' not found/)
+  await assert.rejects(check({ ...config, buildTargetName: 'missing' }), /build target 'missing' is unavailable/)
+  await assert.rejects(check({ ...config, mode: 'missing' }), /unsupported build mode 'missing'/)
+  await assert.rejects(check({ ...config, target: 'lite' }), /unsupported check target 'lite'/)
+
+  const cli = path.resolve(__dirname, '../js/arkdown-cli.js')
+  const result = spawnSync(
+    process.execPath,
+    [
+      cli,
+      'check',
+      '--project',
+      project,
+      '--module',
+      'entry',
+      '--target',
+      'hap',
+      '--product',
+      'pro',
+      '--build-target-name',
+      'lite',
+      '--mode',
+      'staging',
+    ],
+    { encoding: 'utf8', timeout: 60000 },
+  )
+  assert.ifError(result.error)
+  assert.equal(result.status, 1, result.stdout + result.stderr)
+  assert.match(result.stderr, /TS2737/)
+  assert.doesNotMatch(result.stderr, /LiteValue/)
+
+  fs.unlinkSync(path.join(project, 'entry/src/main/ets/types/lite.d.ts'))
+  await assert.rejects(check(config), /custom types validation failed: .*lite/)
+})
+
 test(
   'embedded checker reports SDK diagnostics and releases its Node callback host',
   {

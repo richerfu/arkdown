@@ -453,6 +453,10 @@ export interface CheckConfig {
   project?: string
   target?: string
   module?: string
+  product?: string
+  buildTargetName?: string
+  /** Defaults to `debug`. Custom modes must be declared in `app.buildModeSet`. */
+  mode?: string
   isCrossplatform?: boolean
   ignoreCrossplatformCheck?: boolean
 }

@@ -126,6 +126,19 @@ impl BuildService {
         })
         .await
         .map_err(|error| anyhow::anyhow!("build startup worker failed: {error}"))??;
+        if let (Some(name), None) = (
+            &request.build_target_name,
+            &request.hvigor_properties.align_target,
+        ) {
+            for module in crate::module_plan::ModuleSelectionPlanner::build_modules_for_target(
+                &config,
+                request.module.as_deref(),
+            )? {
+                crate::planning::ModuleTargetSelection::requested_target(
+                    &config, &session, module, name,
+                )?;
+            }
+        }
         progress.done();
 
         if request.target == "app" {

@@ -143,31 +143,7 @@ impl BuildCoordinator {
             .collect::<FxHashSet<_>>();
         let mut local_package_source_roots = LocalPackageSourceRootInventory::default();
         for (module, resolved) in build_modules.iter().zip(&build_module_configs) {
-            let module_layout = ModuleBuildLayout::for_output_target_product(
-                &resolved.config.output_target,
-                &module.src_path,
-                &resolved.config.product.name,
-                &resolved.target_name,
-            );
-            let generated_profile_root = module_layout
-                .build_profile_for_module(&module.module_type, &resolved.target_name)
-                .parent()
-                .map(Path::to_path_buf)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "cannot derive generated profile root for module '{}' target '{}'",
-                        module.name,
-                        resolved.target_name
-                    )
-                })?;
-            let source_roots = resolved
-                .target
-                .source_roots
-                .iter()
-                .map(|root| module.src_path.join(root))
-                .chain(std::iter::once(module.src_path.join("src").join("main")))
-                .chain(std::iter::once(generated_profile_root));
-            local_package_source_roots.insert(&module.src_path, source_roots);
+            local_package_source_roots.insert_module(&resolved.config, module, &resolved.target)?;
         }
         let mut har_dedup_config = config.as_ref().clone();
         har_dedup_config.product.build_option.deduplicate_har = build_module_configs
@@ -1030,52 +1006,29 @@ impl BuildCoordinator {
                 }
             };
 
-            let custom_type_inventory =
-                {
-                    let configured_types = module_build_option
-                        .ark_options
-                        .as_ref()
-                        .map(|options| options.types.as_slice())
-                        .unwrap_or_default();
-                    let base_ets_root = module_layout.source().ets();
-                    let target_ets_root = module_layout.source().target_ets(&module_target_name);
-                    let has_arkts_sources =
-                        module_context.module.source_roots.iter().any(|root| {
-                            root.file_name().and_then(|name| name.to_str()) == Some("ets")
-                        }) || base_ets_root.is_dir()
-                            || target_ets_root.is_dir();
-                    let module_profile_path = module.src_path.join("build-profile.json5");
-                    let profile_path = if module_profile_path.is_file() {
-                        module_profile_path
-                    } else {
-                        project_root.join("build-profile.json5")
-                    };
-                    let dependency_custom_types = args
-                        .hvigor_properties
-                        .dependencies_types_enable
-                        .then(|| {
-                            DependencyCustomTypeInputBuilder::new(
-                                module_context.deps.as_ref(),
-                                config.as_ref(),
-                                session.build_options.as_ref(),
-                                &module_target_name,
-                                &args.hvigor_properties,
-                            )
-                            .collect()
-                        })
-                        .transpose()?
-                        .unwrap_or_default();
-                    CustomTypeResolver::new(
-                        &module.name,
-                        &module.src_path,
-                        &profile_path,
-                        module_config.sdk_config.compile_api_version,
-                        has_arkts_sources,
+            let dependency_custom_types = args
+                .hvigor_properties
+                .dependencies_types_enable
+                .then(|| {
+                    DependencyCustomTypeInputBuilder::new(
                         module_context.deps.as_ref(),
+                        config.as_ref(),
+                        session.build_options.as_ref(),
+                        &module_target_name,
+                        &args.hvigor_properties,
                     )
-                    .resolve_with_dependencies(configured_types, &dependency_custom_types)
-                    .map_err(|error| anyhow::anyhow!("custom types validation failed: {error}"))?
-                };
+                    .collect()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let custom_type_inventory = ModuleBuildConfiguration::resolve_custom_types(
+                &module_config,
+                module,
+                &module_context,
+                &module_layout,
+                &module_target_name,
+                &dependency_custom_types,
+            )?;
 
             // Hvigor writes MergeProfile and ProcessProfile at distinct task
             // boundaries. Build the canonical profile once in memory, then emit

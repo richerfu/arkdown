@@ -6,6 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use arkdown::plugins::ets_transform::{ArktsSourceChecker, ComponentMetadata};
+use arkdown_config::ArkdownConfigLoader;
 use arkdown_core::{ArkdownConfig, BuildMode, ModuleConfig, OutputTarget};
 use arkdown_ets_checker::NativeOhSdkPluginHost;
 use arkdown_path::ArtifactPathSerializer;
@@ -18,6 +19,7 @@ use arkdown_session::{
 use crate::compile_project_config::CompileProjectEntryCollector;
 use crate::module_plan::ModuleSelectionPlanner;
 use crate::package_resolution::{LocalPackageSourceRootInventory, ModulePackageResolutionPlanner};
+use crate::planning::{ModuleBuildConfiguration, ModuleTargetSelection};
 use crate::project_checker::ProjectSemanticChecker;
 use crate::source_snapshot::TransformSourceSnapshotBuilder;
 
@@ -27,6 +29,12 @@ pub struct CheckRequest {
     pub target: String,
     /// Scope to a specific module
     pub module: Option<String>,
+    /// Select the product providing the SDK and ArkTS language version.
+    pub product: Option<String>,
+    /// Named module target, independent of the artifact kind.
+    pub build_target_name: Option<String>,
+    /// Built-in or project-defined build mode.
+    pub mode: String,
     /// Project root (default: current directory)
     pub project: Option<PathBuf>,
     /// Enable ArkUI-X cross-platform API validation.
@@ -36,6 +44,23 @@ pub struct CheckRequest {
     /// Same-process JavaScript host for SDK CommonJS checker plugins.
     pub sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
     pub heap_reclaimer: Option<Arc<dyn crate::request::BuildHeapReclaimer>>,
+}
+
+impl Default for CheckRequest {
+    fn default() -> Self {
+        Self {
+            target: "hap".into(),
+            module: None,
+            product: None,
+            build_target_name: None,
+            mode: "debug".into(),
+            project: None,
+            is_crossplatform: false,
+            ignore_crossplatform_check: false,
+            sdk_plugin_host: None,
+            heap_reclaimer: None,
+        }
+    }
 }
 
 pub struct CheckApplication {
@@ -52,10 +77,24 @@ impl CheckApplication {
             self.args.project.clone().unwrap_or_else(|| {
                 std::env::current_dir().expect("failed to get current directory")
             });
-        let target = Self::parse_target(&self.args.target);
+        let target = match self.args.target.as_str() {
+            "hap" => OutputTarget::Hap,
+            "hsp" => OutputTarget::Hsp,
+            "har" => OutputTarget::Har,
+            name => {
+                anyhow::bail!("unsupported check target '{name}'; expected 'hap', 'hsp', or 'har'")
+            }
+        };
         let config = Arc::new(
-            arkdown_config::load_config(&project_root, BuildMode::Debug, target, None, None)
-                .map_err(|error| anyhow::anyhow!("config error: {error}"))?,
+            ArkdownConfigLoader::new(
+                &project_root,
+                BuildMode::from_name(&self.args.mode),
+                target,
+                self.args.product.as_deref(),
+                None,
+            )
+            .load()
+            .map_err(|error| anyhow::anyhow!("config error: {error}"))?,
         );
         let modules =
             ModuleSelectionPlanner::select_modules(&config.modules, self.args.module.as_deref())?;
@@ -68,23 +107,47 @@ impl CheckApplication {
                 .build()
                 .map_err(|error| anyhow::anyhow!("check session: {error}"))?,
         );
-        let mut summary = CheckSummary::default();
+        // Resolve target source roots for all selected packages before checking
+        // imports. Keep only their targets and materialize one config at a time.
+        let mut local_sources = LocalPackageSourceRootInventory::default();
+        let mut targets = Vec::with_capacity(modules.len());
         for module in modules {
+            let target = match self.args.build_target_name.as_deref() {
+                Some(name) => {
+                    ModuleTargetSelection::requested_target(&config, &session, module, name)?
+                }
+                None => {
+                    ModuleTargetSelection::resolve_build(
+                        &config,
+                        &session.build_options,
+                        module,
+                        None,
+                        &Default::default(),
+                    )
+                    .target
+                }
+            };
+            local_sources.insert_module(&config, module, &target)?;
+            targets.push(target);
+        }
+        let mut summary = CheckSummary::default();
+        for (module, target) in modules.iter().zip(targets) {
             let module_context = session.module_context(&module.name).ok_or_else(|| {
                 anyhow::anyhow!(
                     "check session is missing module context for '{}'",
                     module.name
                 )
             })?;
-            let module_config = crate::planning::ModuleBuildConfiguration::resolve_build(
+            let module_config = ModuleBuildConfiguration::resolve_for_target(
                 config.as_ref(),
                 session.build_options.as_ref(),
                 module,
-                None,
-                &Default::default(),
+                target,
             )?;
             let module_summary = CheckModuleRunner {
-                config: module_config.config.as_ref(),
+                config: &module_config.config,
+                target_name: &module_config.target_name,
+                local_sources: &local_sources,
                 session: session.as_ref(),
                 module,
                 module_context: &module_context,
@@ -112,18 +175,12 @@ impl CheckApplication {
         tracing::info!(files = summary.files, "check passed");
         Ok(())
     }
-
-    fn parse_target(target: &str) -> OutputTarget {
-        match target {
-            "hsp" => OutputTarget::Hsp,
-            "har" => OutputTarget::Har,
-            _ => OutputTarget::Hap,
-        }
-    }
 }
 
 struct CheckModuleRunner<'a> {
-    config: &'a ArkdownConfig,
+    config: &'a Arc<ArkdownConfig>,
+    target_name: &'a str,
+    local_sources: &'a LocalPackageSourceRootInventory,
     session: &'a BuildSession,
     module: &'a ModuleConfig,
     module_context: &'a ModuleCompileContext,
@@ -135,15 +192,22 @@ struct CheckModuleRunner<'a> {
 
 impl<'a> CheckModuleRunner<'a> {
     fn run(&self) -> Result<CheckSummary> {
-        let local_sources = LocalPackageSourceRootInventory::default();
         let package_resolution =
-            ModulePackageResolutionPlanner::new(self.module_context, &local_sources).build()?;
+            ModulePackageResolutionPlanner::new(self.module_context, self.local_sources).build()?;
         let module_layout = crate::layout::ModuleBuildLayout::for_output_target_product(
             &self.config.output_target,
             &self.module_context.module.root,
             &self.config.product.name,
-            "default",
+            self.target_name,
         );
+        let custom_types = ModuleBuildConfiguration::resolve_custom_types(
+            self.config,
+            self.module,
+            self.module_context,
+            &module_layout,
+            self.target_name,
+            &[],
+        )?;
         let module_json = self
             .module_context
             .module
@@ -164,12 +228,12 @@ impl<'a> CheckModuleRunner<'a> {
                 .version_code
                 .unwrap_or(self.session.project.version_code),
         );
-        let (_, loader_json) = ProfileProcessor::new(Arc::new(self.config.clone()))
+        let (_, loader_json) = ProfileProcessor::new(Arc::clone(self.config))
             .process_module_with_dependency_context_and_target(
                 self.module,
                 module_json,
                 &dependency_context,
-                "default",
+                self.target_name,
             )
             .map_err(|error| anyhow::anyhow!("check profile processing failed: {error}"))?;
         let project_path = PathBuf::from(&loader_json.module_root_path).join("ets");
@@ -213,18 +277,18 @@ impl<'a> CheckModuleRunner<'a> {
             &project_path,
             Some(Path::new(&loader_json.cache_path)),
             &loader_json.package_manager_type,
-            Some(&loader_json.compiler_types),
+            Some(&custom_types.compiler_types),
             [
                 self.module_context.module.src_main.clone(),
                 module_layout
-                    .build_profile_for_module(&self.module.module_type, "default")
+                    .build_profile_for_module(&self.module.module_type, self.target_name)
                     .parent()
                     .map(Path::to_path_buf)
                     .unwrap_or_default(),
                 self.module_context.module.root.join("oh_modules"),
                 self.config.project_root.join("oh_modules"),
             ],
-            std::iter::empty(),
+            loader_json.form_entry_sources.iter().map(PathBuf::from),
         );
         let semantic = if let Some(capabilities) = self
             .module_context

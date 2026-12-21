@@ -132,6 +132,10 @@ pub struct CheckConfig {
   pub project: Option<String>,
   pub target: Option<String>,
   pub module: Option<String>,
+  pub product: Option<String>,
+  pub build_target_name: Option<String>,
+  /// Defaults to `debug`. Custom modes must be declared in `app.buildModeSet`.
+  pub mode: Option<String>,
   pub is_crossplatform: Option<bool>,
   pub ignore_crossplatform_check: Option<bool>,
 }
@@ -258,6 +262,9 @@ pub fn check<'a>(
   let args = arkdown_build::check::CheckRequest {
     target: config.target.unwrap_or_else(|| "hap".to_string()),
     module: config.module,
+    product: config.product,
+    build_target_name: config.build_target_name,
+    mode: config.mode.unwrap_or_else(|| "debug".to_string()),
     project: config.project.map(PathBuf::from),
     is_crossplatform: config.is_crossplatform.unwrap_or(false),
     ignore_crossplatform_check: config.ignore_crossplatform_check.unwrap_or(false),

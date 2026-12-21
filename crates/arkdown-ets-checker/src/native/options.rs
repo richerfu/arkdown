@@ -28,6 +28,10 @@ impl NativeCompilerOptions {
         &self,
         executor: Option<Arc<dyn tsrs_core::OhSdkPluginExecutor>>,
     ) -> Result<tsrs_core::CompilerOptions, NativeCheckError> {
+        // ets_checker.ts::resolveTypeReferenceDirectives uses the module profile
+        // as the containing file. tsrs bases its automatic directives on that
+        // directory and suppresses secondary lookup for explicit typeRoots.
+        let module_types = !self.types.is_empty() && !self.oh_module_path.as_os_str().is_empty();
         Ok(tsrs_core::CompilerOptions {
             ets: Arc::new(self.ets_options()),
             ets_loader_path: CompilerPaths::one(&self.ets_loader_path)?,
@@ -37,7 +41,16 @@ impl NativeCompilerOptions {
             module_resolution: tsrs_core::ModuleResolutionKind(self.module_resolution as i32),
             lib: Some(self.lib.clone()),
             types: Some(self.types.clone()),
-            type_roots: Some(CompilerPaths::many(&self.type_roots)?),
+            config_file_path: if module_types {
+                CompilerPaths::one(&self.oh_module_path.join("build-profile.json5"))?
+            } else {
+                String::new()
+            },
+            type_roots: if module_types && self.type_roots.is_empty() {
+                None
+            } else {
+                Some(CompilerPaths::many(&self.type_roots)?)
+            },
             paths: Some(Arc::new(
                 CompilerPaths::map(&self.paths)?
                     .into_iter()
