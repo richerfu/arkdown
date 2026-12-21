@@ -16,6 +16,7 @@ use arkdown_session::{
 };
 
 use crate::compile_project_config::CompileProjectEntryCollector;
+use crate::module_plan::ModuleSelectionPlanner;
 use crate::package_resolution::{LocalPackageSourceRootInventory, ModulePackageResolutionPlanner};
 use crate::project_checker::ProjectSemanticChecker;
 use crate::source_snapshot::TransformSourceSnapshotBuilder;
@@ -56,6 +57,8 @@ impl CheckApplication {
             arkdown_config::load_config(&project_root, BuildMode::Debug, target, None, None)
                 .map_err(|error| anyhow::anyhow!("config error: {error}"))?,
         );
+        let modules =
+            ModuleSelectionPlanner::select_modules(&config.modules, self.args.module.as_deref())?;
         // Checking follows the configured product language (default 1.1).
         // Product-configured 1.2 is supported without an explicit CLI override;
         // selecting it here is not a parity gap in the version-selection policy.
@@ -66,15 +69,7 @@ impl CheckApplication {
                 .map_err(|error| anyhow::anyhow!("check session: {error}"))?,
         );
         let mut summary = CheckSummary::default();
-        for module in &config.modules {
-            if self
-                .args
-                .module
-                .as_deref()
-                .is_some_and(|name| name != module.name)
-            {
-                continue;
-            }
+        for module in modules {
             let module_context = session.module_context(&module.name).ok_or_else(|| {
                 anyhow::anyhow!(
                     "check session is missing module context for '{}'",

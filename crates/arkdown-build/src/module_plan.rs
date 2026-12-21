@@ -3,27 +3,35 @@ use rustc_hash::FxHashSet;
 use arkdown_core::{ArkdownConfig, ModuleConfig, OutputTarget};
 use arkdown_path::{canonicalize_or_owned as canonical_or_owned, ModuleSpecifierText};
 
-/// Selects build and resource modules from the frozen project configuration.
+#[derive(Debug, thiserror::Error)]
+#[error("selected module '{0}' does not exist in build-profile.json5")]
+pub(crate) struct UnknownProjectModule(Box<str>);
+
+/// Selects modules from the frozen project configuration.
 pub struct ModuleSelectionPlanner;
 
 impl ModuleSelectionPlanner {
+    /// Hvigor's ExecuteModulePipeline.init resolves names before looking up tasks.
+    pub(crate) fn select_modules<'a>(
+        modules: &'a [ModuleConfig],
+        selected_module: Option<&str>,
+    ) -> Result<&'a [ModuleConfig], UnknownProjectModule> {
+        let Some(name) = selected_module else {
+            return Ok(modules);
+        };
+        modules
+            .iter()
+            .find(|module| module.name == name)
+            .map(std::slice::from_ref)
+            .ok_or_else(|| UnknownProjectModule(name.into()))
+    }
+
     pub fn build_modules_for_target<'a>(
         config: &'a ArkdownConfig,
         selected_module: Option<&str>,
     ) -> anyhow::Result<Vec<&'a ModuleConfig>> {
-        if let Some(selected) = selected_module {
-            if !config.modules.iter().any(|module| module.name == selected) {
-                anyhow::bail!("selected module '{selected}' does not exist in build-profile.json5");
-            }
-        }
-        let matching: Vec<&ModuleConfig> = config
-            .modules
+        let matching: Vec<&ModuleConfig> = Self::select_modules(&config.modules, selected_module)?
             .iter()
-            .filter(|module| {
-                selected_module
-                    .map(|selected| module.name == selected)
-                    .unwrap_or(true)
-            })
             .filter(|module| {
                 module
                     .module_type

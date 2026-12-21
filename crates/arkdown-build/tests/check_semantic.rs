@@ -32,6 +32,53 @@ fn sdk_plugin_host() -> Option<Arc<dyn NativeOhSdkPluginHost>> {
 }
 
 #[test]
+fn check_distinguishes_unknown_modules_from_modules_without_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path();
+    copy_fixture(
+        &repo_root().join("tests/fixtures/multi-module-hap"),
+        project,
+    )
+    .unwrap();
+    // Keep the library configured, with no sources. Only entry has a type error.
+    fs::remove_file(project.join("library/Index.ets")).unwrap();
+    fs::remove_file(project.join("library/BuildProfile.ets")).unwrap();
+    fs::remove_dir_all(project.join("library/src/main/ets")).unwrap();
+    fs::write(
+        project.join("entry/src/main/ets/pages/Index.ets"),
+        r#"const wrong: number = "not-a-number";"#,
+    )
+    .unwrap();
+
+    let check = |module: Option<&str>| {
+        CheckApplication::new(CheckRequest {
+            target: "hap".into(),
+            module: module.map(str::to_owned),
+            project: Some(project.to_path_buf()),
+            is_crossplatform: false,
+            ignore_crossplatform_check: false,
+            sdk_plugin_host: sdk_plugin_host(),
+            heap_reclaimer: None,
+        })
+        .execute()
+    };
+
+    // source-package is a dependency, but not a module in build-profile.json5.
+    let error = check(Some("source-package")).expect_err("unknown project module");
+    assert!(error.to_string().contains("source-package"), "{error:#}");
+    check(Some("library")).expect("an empty library can be checked in a HAP project");
+    for module in [Some("entry"), None] {
+        let error = check(module).expect_err("entry must be checked");
+        assert!(
+            error
+                .to_string()
+                .contains("not assignable to type 'number'"),
+            "{error:#}"
+        );
+    }
+}
+
+#[test]
 fn check_reports_native_typescript_semantic_diagnostics() {
     let fixture = repo_root().join("tests/fixtures/minimal-hap");
     let temp = tempfile::tempdir().expect("temporary semantic-check fixture");
