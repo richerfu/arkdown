@@ -1166,6 +1166,14 @@ impl BuildCoordinator {
                     .collect::<Vec<_>>();
                 loader_json.apply_bytecode_har_ohm_packages(&package_names, pkg_context_info);
             }
+            if let Some(quickfix) = QuickFixTaskPlan::for_action(args.action) {
+                quickfix.validate_changes(
+                    loader_json.patch_config.as_mut(),
+                    &project_root,
+                    &module_layout,
+                    Path::new(&loader_json.cache_path),
+                )?;
+            }
             loader_json.compiler_types = custom_type_inventory.compiler_types;
             loader_json.compiler_type_declaration_inputs = custom_type_inventory.declaration_inputs;
             if let Some(package) = module_context.module.package.as_deref() {

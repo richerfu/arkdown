@@ -25,6 +25,8 @@ const INITIAL_PATCH_VERSION: u64 = 3_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum QuickFixError {
+    #[error("ARKDOWN_RELOAD_REINSTALL_REQUIRED: removedFiles contains '{0}', reinstall the application to apply deletions")]
+    ReinstallRequired(String),
     #[error("ARKDOWN_QUICKFIX_IO: {path}: {source}")]
     Io {
         path: PathBuf,
@@ -98,6 +100,46 @@ impl QuickFixTaskPlan {
         )
     }
 
+    /// Check the IDE input before the importer pass can filter modifiedFiles
+    /// or PrepareQuickFix can advance ets.json for an unsupported patch.
+    pub(crate) fn validate_changes(
+        self,
+        patch_config: Option<&mut serde_json::Value>,
+        project_root: &Path,
+        layout: &ModuleBuildLayout<'_>,
+        cache_dir: &Path,
+    ) -> QuickFixResult<()> {
+        let mut configured = None;
+        if let Some(config) = patch_config.and_then(serde_json::Value::as_object_mut) {
+            for field in ["changedFileList", "oldMapFilePath", "patchAbcPath"] {
+                let Some(raw) = config
+                    .get(field)
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let path = lexical_normalize(&project_root.join(raw));
+                config.insert(
+                    field.into(),
+                    serde_json::Value::String(path.to_string_lossy().into_owned()),
+                );
+                if field == "changedFileList" {
+                    configured = Some(path);
+                }
+            }
+        }
+        if let Some(path) = configured {
+            ChangedFileList::read(&path)?;
+        } else {
+            ChangedFileList::read(&cache_dir.join("changedFileList.json"))?;
+            if self.needs_patch_artifacts() {
+                ChangedFileList::read(&layout.patch_changed_file_list())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn needs_patch_artifacts(self) -> bool {
         !matches!(self.boundary, QuickFixTaskBoundary::ColdReload)
     }
@@ -148,10 +190,9 @@ impl<'a> ColdReloadProcessor<'a> {
         let changed_file_list = config
             .changed_file_list
             .unwrap_or_else(|| self.cache_dir.join("changedFileList.json"));
-        if !changed_file_list.is_file() {
+        let Some(changed) = ChangedFileList::read(&changed_file_list)? else {
             return Ok(None);
-        }
-        let changed: ChangedFileList = self.read_json(&changed_file_list)?;
+        };
         if changed.modified_files.is_empty()
             || changed.modified_files.iter().any(|path| {
                 Path::new(path).extension().and_then(|ext| ext.to_str()) == Some("json")
@@ -359,6 +400,8 @@ impl<'a> QuickFixArtifactProcessor<'a> {
     }
 
     pub fn prepare(&self, patch_config: Option<&serde_json::Value>) -> QuickFixResult<()> {
+        let changed =
+            ChangedFileList::read(&self.patch_changed_file_list(patch_config))?.unwrap_or_default();
         for directory in [
             self.input.layout.patch_ets_dir(),
             self.input.layout.patch_libs_dir(),
@@ -368,7 +411,7 @@ impl<'a> QuickFixArtifactProcessor<'a> {
         }
         let native_changes = self.collect_native_libs()?;
         let (ets_changed, is_import_new_file) = self.collect_ets(patch_config)?;
-        self.collect_resources(patch_config)?;
+        self.collect_resources(&changed.resources)?;
         self.write_quickfix_log(
             patch_config,
             &native_changes,
@@ -441,24 +484,12 @@ impl<'a> QuickFixArtifactProcessor<'a> {
         Ok(changes)
     }
 
-    fn collect_resources(&self, patch_config: Option<&serde_json::Value>) -> QuickFixResult<()> {
+    fn collect_resources(&self, resources: &ChangedResources) -> QuickFixResult<()> {
         let output = self.input.layout.patch_resources_dir();
         self.empty_directory(&output)?;
         self.ensure_directory(&output.join("resfile"))?;
         self.ensure_directory(&output.join("rawfile"))?;
-        let Some(changed_file_list) = self.patch_changed_file_list(patch_config) else {
-            return Ok(());
-        };
-        if !changed_file_list.is_file() {
-            return Ok(());
-        }
-        let changed: ChangedFileList = self.read_json(&changed_file_list)?;
-        for resource in changed
-            .resources
-            .res_file
-            .iter()
-            .chain(&changed.resources.raw_file)
-        {
+        for resource in resources.res_file.iter().chain(&resources.raw_file) {
             let source = PathBuf::from(&resource.file_path);
             if source.file_name().and_then(|name| name.to_str()) == Some(".DS_Store")
                 || !source.exists()
@@ -490,9 +521,7 @@ impl<'a> QuickFixArtifactProcessor<'a> {
             EtsPatchState::default()
         };
         let is_import_new_file = state.is_import_new_file;
-        let Some(changed_file_list) = self.patch_changed_file_list(patch_config) else {
-            return Ok((false, is_import_new_file));
-        };
+        let changed_file_list = self.patch_changed_file_list(patch_config);
         if !changed_file_list.is_file() {
             return Ok((false, is_import_new_file));
         }
@@ -534,12 +563,11 @@ impl<'a> QuickFixArtifactProcessor<'a> {
             state = QuickFixState::Last;
         }
         if state == QuickFixState::Unchanged {
-            if let Some(path) = self.patch_changed_file_list(patch_config) {
-                if path.is_file() {
-                    let changed: serde_json::Value = self.read_json(&path)?;
-                    if JsonChangeDetector::new(&changed).is_changed() {
-                        state = QuickFixState::Base;
-                    }
+            let path = self.patch_changed_file_list(patch_config);
+            if path.is_file() {
+                let changed: serde_json::Value = self.read_json(&path)?;
+                if JsonChangeDetector::new(&changed).is_changed() {
+                    state = QuickFixState::Base;
                 }
             }
         }
@@ -588,13 +616,13 @@ impl<'a> QuickFixArtifactProcessor<'a> {
         self.write_json(&self.input.layout.patch_json(), &patch)
     }
 
-    fn patch_changed_file_list(&self, patch_config: Option<&serde_json::Value>) -> Option<PathBuf> {
+    fn patch_changed_file_list(&self, patch_config: Option<&serde_json::Value>) -> PathBuf {
         patch_config
             .and_then(|config| config.get("changedFileList"))
             .and_then(serde_json::Value::as_str)
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
-            .or_else(|| Some(self.input.layout.patch_changed_file_list()))
+            .unwrap_or_else(|| self.input.layout.patch_changed_file_list())
     }
 
     fn hqf_name(&self, signed: bool) -> String {
@@ -803,7 +831,35 @@ struct ChangedFileList {
     #[serde(default)]
     modified_files: Vec<String>,
     #[serde(default)]
+    removed_files: Vec<String>,
+    #[serde(default)]
     resources: ChangedResources,
+}
+
+impl ChangedFileList {
+    fn read(path: &Path) -> QuickFixResult<Option<Self>> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(QuickFixError::Io {
+                    path: path.into(),
+                    source,
+                })
+            }
+        };
+        let changed: Self =
+            serde_json::from_slice(&bytes).map_err(|source| QuickFixError::Json {
+                path: path.into(),
+                source,
+            })?;
+        // ModuleColdreloadMode only compiles modified files. PrepareQuickFix
+        // can copy resources but has no representation for a deletion.
+        if let Some(removed) = changed.removed_files.first() {
+            return Err(QuickFixError::ReinstallRequired(removed.clone()));
+        }
+        Ok(Some(changed))
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
