@@ -1,4 +1,4 @@
-//! Hvigor-compatible persistent HotReload compilation planning.
+//! HotReload compilation for watch workers and IDE-owned change lists.
 //!
 //! Upstream owners:
 //! - `tasks/debugger/build-hot-reload-resource.js`
@@ -27,6 +27,16 @@ pub enum HotReloadError {
         compile_mode: String,
         compile_api: u32,
     },
+    #[error("ARKDOWN_HOT_RELOAD_BASELINE_MISSING: missing or empty debug symbol table: {0}")]
+    MissingBaseline(PathBuf),
+    #[error("ARKDOWN_HOT_RELOAD_NO_CHANGES: no modified files in {0}")]
+    NoChanges(PathBuf),
+    #[error("ARKDOWN_HOT_RELOAD_RESTART_REQUIRED: {0}")]
+    RestartRequired(String),
+    #[error("ARKDOWN_RELOAD_REINSTALL_REQUIRED: removedFiles contains '{0}', reinstall the application to apply deletions")]
+    ReinstallRequired(String),
+    #[error("ARKDOWN_HOT_RELOAD_OUTPUT: missing or empty compiler output: {0}")]
+    MissingOutput(PathBuf),
     #[error("ARKDOWN_HOT_RELOAD_PATCH_CONFIG: HotReload requires buildConfig.patchConfig")]
     MissingPatchConfig,
     #[error(
@@ -69,7 +79,9 @@ pub struct HotReloadTaskPlan {
 impl HotReloadTaskPlan {
     pub fn for_action(action: BuildAction) -> Option<Self> {
         let boundary = match action {
-            BuildAction::HotReloadCompile => HotReloadTaskBoundary::Compile,
+            BuildAction::HotReloadBaseline
+            | BuildAction::HotReload
+            | BuildAction::HotReloadCompile => HotReloadTaskBoundary::Compile,
             BuildAction::HotReloadBuild => HotReloadTaskBoundary::Build,
             _ => return None,
         };
@@ -135,7 +147,51 @@ struct HotReloadChangedFiles {
     paths: Vec<String>,
 }
 
+/// A non-watch run owns its compiler scratch space. Publish only files produced
+/// by this invocation, after es2abc has accepted the entire change list.
+pub(crate) struct StandaloneHotReload {
+    stage: tempfile::TempDir,
+    destination: PathBuf,
+    changed: Option<HotReloadChangedFiles>,
+}
+
+impl StandaloneHotReload {
+    pub(crate) fn cache_dir(&self) -> PathBuf {
+        self.stage.path().join("cache")
+    }
+
+    pub(crate) fn bundle_dir(&self) -> PathBuf {
+        self.stage.path().join("ets")
+    }
+
+    pub(crate) fn publish(&self, plan: &HotReloadCompilePlan) -> HotReloadResult<Vec<PathBuf>> {
+        let mut outputs = vec![plan.modules_abc_path.with_file_name("sourceMaps.map")];
+        if plan.phase == HotReloadCompilePhase::Initial {
+            outputs.push(plan.reload.symbol_table_path.clone());
+        }
+        outputs.push(plan.modules_abc_path.clone());
+        for path in &outputs {
+            if !path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+                return Err(HotReloadError::MissingOutput(path.clone()));
+            }
+        }
+        let mut paths = Vec::with_capacity(outputs.len());
+        for path in outputs {
+            let output = self
+                .destination
+                .join(path.file_name().expect("compiler output file"));
+            std::fs::rename(&path, &output).map_err(|source| HotReloadError::Io {
+                path: output.clone(),
+                source,
+            })?;
+            paths.push(output);
+        }
+        Ok(paths)
+    }
+}
+
 pub struct HotReloadProcessor<'a> {
+    standalone: Option<&'a StandaloneHotReload>,
     layout: &'a ModuleBuildLayout<'a>,
     project_root: &'a Path,
 }
@@ -389,43 +445,128 @@ impl<'a> HotReloadProcessor<'a> {
         Self {
             layout,
             project_root,
+            standalone: None,
         }
+    }
+
+    pub(crate) fn with_standalone(mut self, run: Option<&'a StandaloneHotReload>) -> Self {
+        self.standalone = run;
+        self
+    }
+
+    /// ModuleHotreloadMode.generateAbc uses isFirstBuild independently of
+    /// watch mode. Snapshot the IDE's change list before running any plugins.
+    pub(crate) fn prepare_standalone(
+        &self,
+        action: BuildAction,
+        patch_config: Option<&serde_json::Value>,
+    ) -> HotReloadResult<StandaloneHotReload> {
+        let config = self.parse_patch_config(patch_config)?;
+        let (destination, changed) = if action == BuildAction::HotReload {
+            let path = config
+                .changed_file_list
+                .ok_or(HotReloadError::InvalidPatchPath {
+                    field: "changedFileList",
+                })?;
+            let changed = self.read_changed_files(&path, true)?;
+            if changed.paths.is_empty() {
+                return Err(HotReloadError::NoChanges(path));
+            }
+            if changed.paths.iter().any(|path| path.ends_with(".json")) {
+                return Err(HotReloadError::RestartRequired(
+                    "JSON updates cannot be hot reloaded".into(),
+                ));
+            }
+            let symbols = config.old_map_dir.join("symbolMap.map");
+            if !symbols.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+                return Err(HotReloadError::MissingBaseline(symbols));
+            }
+            let patch = config
+                .patch_abc_dir
+                .ok_or(HotReloadError::InvalidPatchPath {
+                    field: "patchAbcPath",
+                })?;
+            if self.canonical_or_lexical(&patch) == self.canonical_or_lexical(&config.old_map_dir) {
+                return Err(HotReloadError::RestartRequired(
+                    "patchAbcPath would overwrite the debug baseline".into(),
+                ));
+            }
+            (patch, Some(changed))
+        } else {
+            (config.old_map_dir, None)
+        };
+        if self.canonical_or_lexical(&destination)
+            == self.canonical_or_lexical(&self.layout.loader_out_dir().join("ets"))
+        {
+            return Err(HotReloadError::RestartRequired(
+                "use a separate output directory to preserve normal build artifacts".into(),
+            ));
+        }
+        std::fs::create_dir_all(&destination).map_err(|source| HotReloadError::Io {
+            path: destination.clone(),
+            source,
+        })?;
+        let stage = tempfile::Builder::new()
+            .prefix(".arkdown-")
+            .tempdir_in(&destination)
+            .map_err(|source| HotReloadError::Io {
+                path: destination.clone(),
+                source,
+            })?;
+        Ok(StandaloneHotReload {
+            stage,
+            destination,
+            changed,
+        })
     }
 
     pub fn compile_plan(
         &self,
         input: HotReloadCompileInput<'_>,
     ) -> HotReloadResult<Option<HotReloadCompilePlan>> {
+        let standalone = self.standalone;
         self.validate_resource_model(input.compile_mode, input.compile_api)?;
         let config = self.parse_patch_config(input.patch_config)?;
         let symbol_map_path = config.old_map_dir.join("symbolMap.map");
-        if !input.incremental {
+        if !standalone.map_or(input.incremental, |run| run.changed.is_some()) {
             return Ok(Some(HotReloadCompilePlan {
                 phase: HotReloadCompilePhase::Initial,
                 module_source_files: input.module_source_files.to_vec(),
                 modules_abc_path: input.base_modules_abc_path.to_path_buf(),
                 reload: Ts2abcReloadPlan {
                     mode: Ts2abcReloadMode::Dump,
-                    symbol_table_path: symbol_map_path,
+                    symbol_table_path: standalone.map_or(symbol_map_path, |run| {
+                        run.stage.path().join("symbolMap.map")
+                    }),
                 },
                 compile_entry_override: None,
             }));
         }
 
-        let Some(changed_file_list) = config.changed_file_list else {
-            return Err(HotReloadError::InvalidPatchPath {
-                field: "changedFileList",
-            });
+        let watch_changes;
+        let changed = if let Some(changes) = standalone.and_then(|run| run.changed.as_ref()) {
+            changes
+        } else {
+            let changed_file_list =
+                config
+                    .changed_file_list
+                    .ok_or(HotReloadError::InvalidPatchPath {
+                        field: "changedFileList",
+                    })?;
+            if !changed_file_list.is_file() {
+                return Ok(None);
+            }
+            watch_changes = self.read_changed_files(&changed_file_list, false)?;
+            if watch_changes.paths.is_empty()
+                || watch_changes
+                    .paths
+                    .iter()
+                    .any(|path| path.ends_with(".json"))
+            {
+                return Ok(None);
+            }
+            &watch_changes
         };
-        if !changed_file_list.is_file() {
-            // SDK ModuleHotreloadMode logs and skips when the configured list has
-            // not been materialized yet.
-            return Ok(None);
-        }
-        let changed = self.read_changed_files(&changed_file_list)?;
-        if changed.paths.is_empty() || changed.paths.iter().any(|path| path.ends_with(".json")) {
-            return Ok(None);
-        }
         let compile_entry_override = changed
             .paths
             .iter()
@@ -445,7 +586,7 @@ impl<'a> HotReloadProcessor<'a> {
             .iter()
             .map(|path| self.resolve_changed_path(path, changed.version))
             .collect::<Vec<_>>();
-        let selected = self.select_module_sources(input.module_source_files, &changed_paths);
+        let selected = self.select_module_sources(input.module_source_files, &changed_paths)?;
         if selected.is_empty() {
             return Ok(None);
         }
@@ -466,6 +607,7 @@ impl<'a> HotReloadProcessor<'a> {
                         .unwrap_or_else(|| self.layout.loader_out_source_maps()),
                 )
             })?;
+        let patch_abc_dir = standalone.map_or(patch_abc_dir, |run| run.stage.path().to_owned());
         self.write_patch_source_maps(source_maps_path, &patch_abc_dir, &selected)?;
 
         Ok(Some(HotReloadCompilePlan {
@@ -684,7 +826,11 @@ impl<'a> HotReloadProcessor<'a> {
         }))
     }
 
-    fn read_changed_files(&self, path: &Path) -> HotReloadResult<HotReloadChangedFiles> {
+    fn read_changed_files(
+        &self,
+        path: &Path,
+        standalone: bool,
+    ) -> HotReloadResult<HotReloadChangedFiles> {
         let bytes = std::fs::read(path).map_err(|source| HotReloadError::Io {
             path: path.to_path_buf(),
             source,
@@ -700,6 +846,38 @@ impl<'a> HotReloadProcessor<'a> {
                 path: path.to_path_buf(),
                 message: "root must be an object".to_string(),
             })?;
+        if standalone {
+            if let Some(removed) = object.get("removedFiles") {
+                let removed =
+                    removed
+                        .as_array()
+                        .ok_or_else(|| HotReloadError::InvalidChangedList {
+                            path: path.to_owned(),
+                            message: "removedFiles must be an array".into(),
+                        })?;
+                if let Some(file) = removed.first() {
+                    let file = file
+                        .as_str()
+                        .ok_or_else(|| HotReloadError::InvalidChangedList {
+                            path: path.to_owned(),
+                            message: "removedFiles[] must be a string".into(),
+                        })?;
+                    return Err(HotReloadError::ReinstallRequired(file.into()));
+                }
+            }
+            if let Some(resources) = object.get("resources") {
+                if ["resFile", "rawFile"].iter().any(|key| {
+                    resources
+                        .get(key)
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|items| !items.is_empty())
+                }) {
+                    return Err(HotReloadError::RestartRequired(
+                        "resource changes cannot be hot reloaded as bytecode".into(),
+                    ));
+                }
+            }
+        }
         if let Some(v2) = object.get("modifiedFilesV2") {
             let entries = v2
                 .as_array()
@@ -772,7 +950,7 @@ impl<'a> HotReloadProcessor<'a> {
         &self,
         module_source_files: &[HvigorModuleSourceFile],
         changed_paths: &[PathBuf],
-    ) -> Vec<HvigorModuleSourceFile> {
+    ) -> HotReloadResult<Vec<HvigorModuleSourceFile>> {
         let mut source_by_path = HashMap::with_capacity(module_source_files.len());
         for (index, source) in module_source_files.iter().enumerate() {
             let module_id = source
@@ -788,13 +966,19 @@ impl<'a> HotReloadProcessor<'a> {
         let mut selected_indices = BTreeSet::new();
         for path in changed_paths {
             let Some(index) = source_by_path.get(path).copied() else {
+                if self.standalone.is_some() {
+                    return Err(HotReloadError::RestartRequired(format!(
+                        "{} is outside the compiled module graph",
+                        path.display()
+                    )));
+                }
                 continue;
             };
             if selected_indices.insert(index) {
                 selected.push(module_source_files[index].clone());
             }
         }
-        selected
+        Ok(selected)
     }
 
     fn write_patch_source_maps(
@@ -823,6 +1007,11 @@ impl<'a> HotReloadProcessor<'a> {
         for source in selected {
             if let Some(value) = source_maps.get(&source.source_file) {
                 filtered.insert(source.source_file.clone(), value.clone());
+            } else if self.standalone.is_some() {
+                return Err(HotReloadError::RestartRequired(format!(
+                    "missing source map for {}",
+                    source.source_file
+                )));
             }
         }
         std::fs::create_dir_all(patch_abc_dir).map_err(|source| HotReloadError::Io {

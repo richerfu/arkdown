@@ -348,6 +348,8 @@ export interface BuildConfig {
   /** Product action. Omitted performs a complete assemble. */
   action?:
     | 'assemble'
+    | 'hot-reload-baseline'
+    | 'hot-reload'
     | 'hot-reload-compile'
     | 'hot-reload-build'
     | 'cold-reload'
@@ -438,6 +440,8 @@ export interface BuildArtifact {
 }
 
 export interface BuildResult {
+  /** Reload mode for the artifacts produced by this invocation. */
+  reloadMode?: 'baseline' | 'hotReload' | 'coldReload'
   /** All deliverables published by this build, including unsigned/signed packages and sidecars. */
   artifacts: Array<string>
   /** Structured per-artifact metadata distinguishing signed vs unsigned deliverables. */

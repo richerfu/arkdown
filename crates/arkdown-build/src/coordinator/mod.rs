@@ -65,7 +65,7 @@ use crate::compile_context::{
 use crate::har_dedup::HarDedupProjectPlan;
 use crate::hot_reload::{
     HotReloadCompileInput, HotReloadCompilePhase, HotReloadProcessor, HotReloadTaskPlan,
-    ReloadImporterStateWriter, ReloadResourceTaskPlan,
+    ReloadImporterStateWriter, ReloadResourceTaskPlan, StandaloneHotReload,
 };
 use crate::intermediates::{
     IntermediateArtifactWriter, PackageMetadataInput, RelatedEntryMetadata, ResourceConfigInput,
@@ -81,7 +81,7 @@ use crate::quickfix::{
     QuickFixTaskPlan, QuickFixVersionStore,
 };
 use crate::remote_hsp_sign::{RemoteHspSignScope, RemoteHspSigner};
-use crate::request::{AbcBackendChoice, BuildRequest};
+use crate::request::{AbcBackendChoice, BuildAction, BuildRequest};
 use crate::source_snapshot::TransformSourceSnapshotBuilder;
 use crate::static_arkts::{StaticArktsCompileInput, StaticArktsCompiler};
 use arkdown::plugins::factory::{

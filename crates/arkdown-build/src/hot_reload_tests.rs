@@ -649,3 +649,72 @@ fn watch_handoff_and_importer_state_normalize_symlinked_roots() {
             .expect("parse filtered list");
     assert_eq!(after_filter["modifiedFiles"], json!(["pages/Index.ets"]));
 }
+
+#[test]
+fn standalone_reload_uses_the_ide_snapshot_and_publishes_only_complete_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let module = root.join("entry");
+    let layout = ModuleBuildLayout::for_target_product(&module, "default", "default");
+    let index = layout.source().ets().join("pages/Index.ets");
+    let changes = root.join("changed.json");
+    let maps = root.join("bundle/sourceMaps.map");
+    let config = json!({
+        "mode": "hotReload",
+        "oldMapFilePath": "base",
+        "patchAbcPath": "patch",
+        "changedFileList": "changed.json"
+    });
+    write_file(&index, "export default 1");
+    write_file(&root.join("base/symbolMap.map"), "symbols");
+    write_file(&changes, r#"{"modifiedFiles":["pages/Index.ets"]}"#);
+    write_file(&maps, r#"{"other":{},"index":{"version":3}}"#);
+    write_file(&root.join("patch/modules.abc"), "previous");
+    write_file(&root.join("patch/sourceMaps.map"), "previous maps");
+    let run = HotReloadProcessor::new(&layout, root)
+        .prepare_standalone(BuildAction::HotReload, Some(&config))
+        .unwrap();
+    // An edit queued while bundling belongs to the next invocation.
+    write_file(&changes, r#"{"modifiedFiles":[]}"#);
+    let sources = [source(&index, &run.bundle_dir().join("Index.js"), "index")];
+    let plan = HotReloadProcessor::new(&layout, root)
+        .with_standalone(Some(&run))
+        .compile_plan(HotReloadCompileInput {
+            patch_config: Some(&config),
+            compile_mode: "esmodule",
+            compile_api: 12,
+            incremental: false,
+            module_source_files: &sources,
+            base_modules_abc_path: &run.bundle_dir().join("modules.abc"),
+            source_maps_path: Some(&maps),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.phase, HotReloadCompilePhase::Incremental);
+    assert_eq!(plan.reload.mode, Ts2abcReloadMode::Hot);
+    assert_eq!(
+        plan.reload.symbol_table_path,
+        root.join("base/symbolMap.map")
+    );
+    assert!(matches!(
+        run.publish(&plan),
+        Err(super::hot_reload::HotReloadError::MissingOutput(_))
+    ));
+    assert_eq!(
+        std::fs::read(root.join("patch/modules.abc")).unwrap(),
+        b"previous"
+    );
+    assert_eq!(
+        std::fs::read(root.join("patch/sourceMaps.map")).unwrap(),
+        b"previous maps"
+    );
+    write_file(&plan.modules_abc_path, "fresh");
+    run.publish(&plan).unwrap();
+    assert_eq!(
+        std::fs::read(root.join("patch/modules.abc")).unwrap(),
+        b"fresh"
+    );
+    let filtered: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("patch/sourceMaps.map")).unwrap()).unwrap();
+    assert_eq!(filtered, json!({"index":{"version":3}}));
+}
