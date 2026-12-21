@@ -69,6 +69,35 @@ test('package CLI delegates the native build command', async () => {
   assert.equal(calls[0].project, '/tmp/app')
 })
 
+test('check shares project selection with build and keeps artifact and named targets distinct', async () => {
+  const cli = new ArkdownPackageCli([])
+  const args = [
+    '--project',
+    '/tmp/app',
+    '-m',
+    'entry',
+    '--target',
+    'hap',
+    '--product',
+    'pro',
+    '--build-target-name',
+    'lite',
+    '--mode',
+    'staging',
+  ]
+  assert.deepEqual(cli.parseCheckArgs(args), cli.parseBuildArgs(args))
+  assert.deepEqual(cli.parseCheckArgs([]), {})
+  assert.throws(() => cli.parseCheckArgs(['--target', 'lite']), /hap, hsp, har/)
+  for (const option of ['--product', '--build-target-name', '--mode']) {
+    assert.throws(() => cli.parseCheckArgs([option]), /requires a value/)
+  }
+  const { output, streams } = captureOutput()
+  assert.equal(await new ArkdownPackageCli(['check', '--help'], {}, streams).run(), 0)
+  assert.match(output.stdout, /--product/)
+  assert.match(output.stdout, /--build-target-name/)
+  assert.match(output.stdout, /--mode[\s\S]+app\.buildModeSet/)
+})
+
 test('package CLI delegates native check and clean commands', async () => {
   const calls = []
   const operations = {

@@ -1115,6 +1115,20 @@ pub struct RawTarget {
     pub build_mode_set: Vec<RawBuildMode>,
 }
 
+impl RawTarget {
+    fn applies_to_product(&self, product: &str) -> bool {
+        if self.apply_to_products.is_empty() {
+            product == "default"
+        } else {
+            self.apply_to_products.iter().any(|p| p == product)
+        }
+    }
+
+    fn applies_to_mode(&self, mode: &str) -> bool {
+        self.build_mode_set.is_empty() || self.build_mode_set.iter().any(|m| m.name == mode)
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct RawTargetResource {
@@ -1436,6 +1450,47 @@ impl BuildOptionProfileInventory {
             .find(|module| module.name == module_name)?;
         pick_effective_raw_target(&module.targets, product_name, build_mode_name)
             .map(EffectiveTargetConfig::from_raw)
+    }
+
+    /// ModuleTaskService.getProducts assigns unmapped targets to the default
+    /// product. checkHasTargetApplyProduct exempts HAR modules from this filter.
+    pub fn named_target(
+        &self,
+        module: &arkdown_core::ModuleConfig,
+        target_name: &str,
+        product: &str,
+        mode: &str,
+    ) -> Option<EffectiveTargetConfig> {
+        let har = module.module_type == arkdown_core::OhosModuleType::Har;
+        let project_target = self
+            .raw_project
+            .modules
+            .iter()
+            .find(|entry| entry.name == module.name)?
+            .targets
+            .iter()
+            .find(|target| target.name == target_name);
+        if let Some(target) = project_target {
+            return ((har || target.applies_to_product(product)) && target.applies_to_mode(mode))
+                .then(|| EffectiveTargetConfig::from_raw(target));
+        }
+        ((har || product == "default") && self.has_module_target(&module.name, target_name)).then(
+            || EffectiveTargetConfig {
+                name: target_name.into(),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// CoreModuleModelImpl.getOrDefaultTargets always includes default.
+    pub fn has_module_target(&self, module_name: &str, target_name: &str) -> bool {
+        target_name == "default"
+            || self
+                .modules
+                .get(module_name)
+                .and_then(|module| module.profile.as_ref())
+                .and_then(|profile| profile.target(target_name))
+                .is_some()
     }
 
     /// Return the module target's archive override.
@@ -1918,22 +1973,7 @@ impl BuildProfileValue {
         self.value.get("buildOption")
     }
 
-    fn target_build_option(&self, target_name: &str) -> Option<&serde_json::Value> {
-        let target = self
-            .value
-            .get("targets")
-            .and_then(serde_json::Value::as_array)?
-            .iter()
-            .rev()
-            .find(|entry| {
-                entry.get("name").and_then(serde_json::Value::as_str) == Some(target_name)
-            })?;
-        target
-            .pointer("/config/buildOption")
-            .or_else(|| target.get("buildOption"))
-    }
-
-    fn target_artifact_name(&self, target_name: &str) -> Option<&str> {
+    fn target(&self, target_name: &str) -> Option<&serde_json::Value> {
         self.value
             .get("targets")
             .and_then(serde_json::Value::as_array)?
@@ -1941,7 +1981,18 @@ impl BuildProfileValue {
             .rev()
             .find(|entry| {
                 entry.get("name").and_then(serde_json::Value::as_str) == Some(target_name)
-            })?
+            })
+    }
+
+    fn target_build_option(&self, target_name: &str) -> Option<&serde_json::Value> {
+        let target = self.target(target_name)?;
+        target
+            .pointer("/config/buildOption")
+            .or_else(|| target.get("buildOption"))
+    }
+
+    fn target_artifact_name(&self, target_name: &str) -> Option<&str> {
+        self.target(target_name)?
             .pointer("/output/artifactName")
             .and_then(serde_json::Value::as_str)
             .filter(|name| !name.is_empty())
@@ -2043,9 +2094,17 @@ impl BuildProfileValue {
     }
 }
 
-#[derive(Default)]
 struct BuildOptionValue {
     value: serde_json::Value,
+}
+
+impl Default for BuildOptionValue {
+    fn default() -> Self {
+        // BuildModeManager starts with {} even for custom modes without a preset.
+        Self {
+            value: serde_json::Value::Object(serde_json::Map::new()),
+        }
+    }
 }
 
 impl BuildOptionValue {
@@ -2190,14 +2249,6 @@ pub fn pick_effective_raw_target<'a>(
     product_name: &str,
     build_mode_name: &str,
 ) -> Option<&'a RawTarget> {
-    fn applies_to_product(t: &RawTarget, product: &str) -> bool {
-        if t.apply_to_products.is_empty() {
-            product == "default"
-        } else {
-            t.apply_to_products.iter().any(|p| p == product)
-        }
-    }
-
     fn has_specific_mode_match(t: &RawTarget, mode: &str) -> bool {
         // "specific" means the target explicitly restricts to certain modes.
         !t.build_mode_set.is_empty() && t.build_mode_set.iter().any(|m| m.name == mode)
@@ -2205,15 +2256,16 @@ pub fn pick_effective_raw_target<'a>(
 
     // 1. Target with EXPLICIT buildModeSet matching this mode + product.
     //    These override catch-all targets for the specific build mode.
-    if let Some(t) = targets.iter().find(|t| {
-        has_specific_mode_match(t, build_mode_name) && applies_to_product(t, product_name)
-    }) {
+    if let Some(t) = targets
+        .iter()
+        .find(|t| has_specific_mode_match(t, build_mode_name) && t.applies_to_product(product_name))
+    {
         return Some(t);
     }
     // 2. Named "default" + product match (catch-all for all modes).
     if let Some(t) = targets
         .iter()
-        .find(|t| t.name == "default" && applies_to_product(t, product_name))
+        .find(|t| t.name == "default" && t.applies_to_product(product_name))
     {
         return Some(t);
     }
@@ -2222,7 +2274,7 @@ pub fn pick_effective_raw_target<'a>(
     // are intentionally excluded — they only apply for their declared modes.
     if let Some(t) = targets
         .iter()
-        .find(|t| applies_to_product(t, product_name) && t.build_mode_set.is_empty())
+        .find(|t| t.applies_to_product(product_name) && t.build_mode_set.is_empty())
     {
         return Some(t);
     }
@@ -2246,24 +2298,9 @@ pub fn count_applicable_targets(
     product_name: &str,
     build_mode_name: &str,
 ) -> usize {
-    fn applies_to_product(t: &RawTarget, product: &str) -> bool {
-        if t.apply_to_products.is_empty() {
-            product == "default"
-        } else {
-            t.apply_to_products.iter().any(|p| p == product)
-        }
-    }
     targets
         .iter()
-        .filter(|t| {
-            if !applies_to_product(t, product_name) {
-                return false;
-            }
-            // A target applies when it has no buildModeSet (catch-all) or when
-            // its buildModeSet explicitly includes the current mode.
-            t.build_mode_set.is_empty()
-                || t.build_mode_set.iter().any(|m| m.name == build_mode_name)
-        })
+        .filter(|t| t.applies_to_product(product_name) && t.applies_to_mode(build_mode_name))
         .count()
 }
 
@@ -2336,23 +2373,9 @@ fn enumerate_applicable_raw_targets<'a>(
     product_name: &str,
     build_mode_name: &str,
 ) -> Vec<&'a RawTarget> {
-    fn applies_to_product(t: &RawTarget, product: &str) -> bool {
-        if t.apply_to_products.is_empty() {
-            product == "default"
-        } else {
-            t.apply_to_products.iter().any(|p| p == product)
-        }
-    }
-
     targets
         .iter()
-        .filter(|t| {
-            if !applies_to_product(t, product_name) {
-                return false;
-            }
-            t.build_mode_set.is_empty()
-                || t.build_mode_set.iter().any(|m| m.name == build_mode_name)
-        })
+        .filter(|t| t.applies_to_product(product_name) && t.applies_to_mode(build_mode_name))
         .collect()
 }
 

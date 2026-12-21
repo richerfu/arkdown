@@ -1,0 +1,12 @@
+{
+  apiType: "stageMode",
+  targets: [{ name: "default" }, { name: "lite" }],
+  buildOptionSet: [{
+    name: "compat",
+    arkOptions: { types: ["./src/main/ets/types/lite"] }
+  }],
+  buildModeBinder: [
+    { buildModeName: "release", mappings: [{ targetName: "lite", buildOptionName: "compat" }] },
+    { buildModeName: "staging", mappings: [{ targetName: "lite", buildOptionName: "compat" }] }
+  ]
+}

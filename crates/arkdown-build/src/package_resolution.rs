@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use arkdown_config::build_profile::EffectiveTargetConfig;
+use arkdown_core::{ArkdownConfig, ModuleConfig};
 use arkdown_path::{canonicalize_or_owned, classify::PathClassifier};
 use arkdown_resolver::{
     PackageManifestSnapshot, PackageResolutionPlan, PackageResolutionPlanBuilder, PkgBriefInfo,
@@ -20,6 +22,39 @@ pub struct LocalPackageSourceRootInventory {
 }
 
 impl LocalPackageSourceRootInventory {
+    pub(crate) fn insert_module(
+        &mut self,
+        config: &ArkdownConfig,
+        module: &ModuleConfig,
+        target: &EffectiveTargetConfig,
+    ) -> Result<()> {
+        let module_layout = crate::layout::ModuleBuildLayout::for_output_target_product(
+            &config.output_target,
+            &module.src_path,
+            &config.product.name,
+            &target.name,
+        );
+        let generated_profile_root = module_layout
+            .build_profile_for_module(&module.module_type, &target.name)
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "cannot derive generated profile root for module '{}' target '{}'",
+                    module.name,
+                    target.name
+                )
+            })?;
+        let source_roots = target
+            .source_roots
+            .iter()
+            .map(|root| module.src_path.join(root))
+            .chain(std::iter::once(module.src_path.join("src").join("main")))
+            .chain(std::iter::once(generated_profile_root));
+        self.insert(&module.src_path, source_roots);
+        Ok(())
+    }
+
     pub fn insert(&mut self, package_root: &Path, source_roots: impl IntoIterator<Item = PathBuf>) {
         let package_root = canonicalize_or_owned(package_root);
         let mut roots = Vec::new();

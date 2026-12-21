@@ -12,14 +12,14 @@ use arkdown_config::build_profile::{
 use arkdown_core::{ArkdownConfig, ModuleConfig, OutputTarget};
 use arkdown_native::NativeCmakeLocalDependency;
 use arkdown_path::canonicalize_or_owned;
-use arkdown_profile::DependencyCustomTypeInput;
+use arkdown_profile::{CustomTypeInventory, CustomTypeResolver, DependencyCustomTypeInput};
 use arkdown_session::dependency_graph::snapshot::{
     DependencyEdgeKind, DependencyGraphSnapshot, DependencyNodeType,
 };
-use arkdown_session::BuildSession;
+use arkdown_session::{BuildSession, ModuleCompileContext};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::layout::ModuleSourceLayout;
+use crate::layout::{ModuleBuildLayout, ModuleSourceLayout};
 use crate::native_dependency::{NativeDependencyStageInput, NativeDependencyStagePlan};
 use crate::request::{BuildAction, BuildRequest, HvigorRuntimeProperties};
 
@@ -116,7 +116,50 @@ pub struct ModuleTargetSelection {
     pub target: EffectiveTargetConfig,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("build target '{target}' is unavailable for module '{module}' in product '{product}' and mode '{mode}'")]
+pub(crate) struct UnavailableModuleTarget {
+    target: Box<str>,
+    module: Box<str>,
+    product: Box<str>,
+    mode: Box<str>,
+}
+
 impl ModuleTargetSelection {
+    /// AbstractModulePlugin.checkHvigorCommandTarget validates explicit names
+    /// before the build expands implicit targets or selects dependency targets.
+    pub(crate) fn requested_target(
+        config: &ArkdownConfig,
+        session: &BuildSession,
+        module: &ModuleConfig,
+        name: &str,
+    ) -> Result<EffectiveTargetConfig, UnavailableModuleTarget> {
+        let options = &session.build_options;
+        let target = options.named_target(
+            module,
+            name,
+            &config.product.name,
+            config.build_mode.as_str(),
+        );
+        if name == "ohosTest"
+            && session
+                .project
+                .modules
+                .get(&module.name)
+                .is_some_and(|snapshot| snapshot.ohos_test_module_json_value.is_some())
+        {
+            return Ok(target.unwrap_or_else(|| Self::named_synthetic_target(name).target));
+        }
+        target
+            .filter(|_| options.has_module_target(&module.name, name))
+            .ok_or_else(|| UnavailableModuleTarget {
+                target: name.into(),
+                module: module.name.as_str().into(),
+                product: config.product.name.as_str().into(),
+                mode: config.build_mode.as_str().into(),
+            })
+    }
+
     pub fn resolve_build(
         config: &ArkdownConfig,
         build_options: &BuildOptionProfileInventory,
@@ -140,15 +183,12 @@ impl ModuleTargetSelection {
             }
         }
         if let Some(requested_target) = requested_target {
-            let applicable = build_options.applicable_targets(
-                &module.name,
+            if let Some(target) = build_options.named_target(
+                module,
+                requested_target,
                 &config.product.name,
                 build_mode_name,
-            );
-            let requested = applicable
-                .into_iter()
-                .find(|target| target.name == requested_target);
-            if let Some(target) = requested {
+            ) {
                 return Self { target };
             }
             // The `ohosTest` target is created dynamically (hvigor accepts
@@ -266,6 +306,48 @@ pub struct ModuleBuildConfiguration {
 }
 
 impl ModuleBuildConfiguration {
+    pub(crate) fn resolve_custom_types(
+        config: &ArkdownConfig,
+        module: &ModuleConfig,
+        module_context: &ModuleCompileContext,
+        module_layout: &ModuleBuildLayout<'_>,
+        target_name: &str,
+        dependency_custom_types: &[DependencyCustomTypeInput],
+    ) -> Result<CustomTypeInventory> {
+        let configured_types = config
+            .product
+            .build_option
+            .ark_options
+            .as_ref()
+            .map(|options| options.types.as_slice())
+            .unwrap_or_default();
+        let base_ets_root = module_layout.source().ets();
+        let target_ets_root = module_layout.source().target_ets(target_name);
+        let has_arkts_sources = module_context
+            .module
+            .source_roots
+            .iter()
+            .any(|root| root.file_name().and_then(|name| name.to_str()) == Some("ets"))
+            || base_ets_root.is_dir()
+            || target_ets_root.is_dir();
+        let module_profile_path = module.src_path.join("build-profile.json5");
+        let profile_path = if module_profile_path.is_file() {
+            module_profile_path
+        } else {
+            config.project_root.join("build-profile.json5")
+        };
+        CustomTypeResolver::new(
+            &module.name,
+            &module.src_path,
+            &profile_path,
+            config.sdk_config.compile_api_version,
+            has_arkts_sources,
+            module_context.deps.as_ref(),
+        )
+        .resolve_with_dependencies(configured_types, dependency_custom_types)
+        .map_err(|error| anyhow::anyhow!("custom types validation failed: {error}"))
+    }
+
     pub fn resolve_build(
         config: &ArkdownConfig,
         build_options: &BuildOptionProfileInventory,

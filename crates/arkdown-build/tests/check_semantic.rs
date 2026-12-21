@@ -52,13 +52,10 @@ fn check_distinguishes_unknown_modules_from_modules_without_sources() {
 
     let check = |module: Option<&str>| {
         CheckApplication::new(CheckRequest {
-            target: "hap".into(),
             module: module.map(str::to_owned),
             project: Some(project.to_path_buf()),
-            is_crossplatform: false,
-            ignore_crossplatform_check: false,
             sdk_plugin_host: sdk_plugin_host(),
-            heap_reclaimer: None,
+            ..Default::default()
         })
         .execute()
     };
@@ -103,13 +100,9 @@ fn check_reports_native_typescript_semantic_diagnostics() {
     .expect("inject TypeScript semantic error");
 
     let error = CheckApplication::new(CheckRequest {
-        target: "hap".to_string(),
-        module: None,
         project: Some(temp.path().to_path_buf()),
-        is_crossplatform: false,
-        ignore_crossplatform_check: false,
         sdk_plugin_host: sdk_plugin_host(),
-        heap_reclaimer: None,
+        ..Default::default()
     })
     .execute()
     .expect_err("native TypeScript checker must reject a TypeScript type mismatch");
@@ -129,16 +122,83 @@ fn check_reports_native_typescript_semantic_diagnostics() {
 fn check_defaults_to_native_typescript_without_a_node_runtime() {
     let fixture = repo_root().join("tests/fixtures/minimal-hap");
     CheckApplication::new(CheckRequest {
-        target: "hap".to_string(),
-        module: None,
         project: Some(fixture.clone()),
-        is_crossplatform: false,
-        ignore_crossplatform_check: false,
         sdk_plugin_host: sdk_plugin_host(),
-        heap_reclaimer: None,
+        ..Default::default()
     })
     .execute()
     .expect("native TypeScript check must accept the SDK fixture without Node");
+}
+
+#[tokio::test]
+async fn check_and_build_use_the_same_product_target_and_mode() {
+    use arkdown_build::request::BuildRequest;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path();
+    let fixtures = repo_root().join("tests/fixtures");
+    copy_fixture(&fixtures.join("minimal-hap"), project).unwrap();
+    copy_fixture(&fixtures.join("check-configuration"), project).unwrap();
+
+    // The lite target supplies LiteValue only in release and staging.
+    // The project also lowers staging's targetESVersion to ES2017.
+    for (product, target, mode, expected) in [
+        ("pro", "lite", "release", None),
+        ("pro", "lite", "staging", Some("TS2737")),
+        ("pro", "lite", "local", Some("TS2304")),
+        ("pro", "missing", "release", Some("build target 'missing'")),
+        ("default", "lite", "release", Some("build target 'lite'")),
+    ] {
+        let check = CheckApplication::new(CheckRequest {
+            project: Some(project.into()),
+            module: Some("entry".into()),
+            product: Some(product.into()),
+            build_target_name: Some(target.into()),
+            mode: mode.into(),
+            sdk_plugin_host: sdk_plugin_host(),
+            ..Default::default()
+        })
+        .execute();
+        let build = arkdown_build::BuildService::new(BuildRequest {
+            project: Some(project.into()),
+            module: Some("entry".into()),
+            target: "hap".into(),
+            product: Some(product.into()),
+            build_target_name: Some(target.into()),
+            mode: mode.into(),
+            sdk_plugin_host: sdk_plugin_host(),
+            ..Default::default()
+        })
+        .execute()
+        .await
+        .map(|_| ());
+        for (action, result) in [("check", check), ("build", build)] {
+            let context = format!("{action} {product}/{target}/{mode}");
+            if let Some(diagnostic) = expected {
+                let error = result.expect_err(&context);
+                let message = format!("{error:#}");
+                assert!(message.contains(diagnostic), "{context}: {message}");
+                for code in ["TS2304", "TS2737"] {
+                    assert_eq!(
+                        message.contains(code),
+                        code == diagnostic,
+                        "{context}: {message}"
+                    );
+                }
+            } else {
+                result.expect(&context);
+            }
+        }
+        if expected.is_none() {
+            // ProcessProfile encodes pro's 5.1.0(18) in the lite module manifest.
+            let profile =
+                project.join("entry/build/pro/intermediates/process_profile/lite/module.json");
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(profile).unwrap()).unwrap();
+            assert_eq!(manifest["app"]["minAPIVersion"], 50_100_018);
+            assert_eq!(manifest["app"]["targetAPIVersion"], 50_100_018);
+        }
+    }
 }
 
 #[test]
@@ -172,13 +232,9 @@ export const statusName: string = Status[0];
     .unwrap();
     prepend_entry_import(temp.path(), "./LinterCase");
     CheckApplication::new(CheckRequest {
-        target: "hap".into(),
-        module: None,
         project: Some(temp.path().into()),
-        is_crossplatform: false,
-        ignore_crossplatform_check: false,
         sdk_plugin_host: sdk_plugin_host(),
-        heap_reclaimer: None,
+        ..Default::default()
     })
     .execute()
     .expect("SDK-valid Record aliases and enum indexing must pass full checking");
@@ -202,13 +258,9 @@ fn check_preserves_sdk_record_key_and_ordinary_field_index_errors() {
             .unwrap();
         prepend_entry_import(temp.path(), "./LinterCase");
         let error = CheckApplication::new(CheckRequest {
-            target: "hap".into(),
-            module: None,
             project: Some(temp.path().into()),
-            is_crossplatform: false,
-            ignore_crossplatform_check: false,
             sdk_plugin_host: sdk_plugin_host(),
-            heap_reclaimer: None,
+            ..Default::default()
         })
         .execute()
         .expect_err("source-owned ArkTS restrictions must remain enabled");
@@ -235,13 +287,9 @@ fn check_uses_module_target_and_its_source_owned_standard_library() {
             "export const value: bigint = 1n;\nexport const promise: Promise<number> = Promise.any([Promise.resolve(1)]);\n").unwrap();
         prepend_entry_import(temp.path(), "../Target");
         let result = CheckApplication::new(CheckRequest {
-            target: "hap".into(),
-            module: None,
             project: Some(temp.path().to_path_buf()),
-            is_crossplatform: false,
-            ignore_crossplatform_check: false,
             sdk_plugin_host: sdk_plugin_host(),
-            heap_reclaimer: None,
+            ..Default::default()
         })
         .execute();
         if target == "ES2017" {
@@ -285,13 +333,9 @@ fn check_applies_source_owned_flow_limit_and_invalid_range_default() {
         .unwrap();
         prepend_entry_import(temp.path(), "../Flow");
         let result = CheckApplication::new(CheckRequest {
-            target: "hap".into(),
-            module: None,
             project: Some(temp.path().to_path_buf()),
-            is_crossplatform: false,
-            ignore_crossplatform_check: false,
             sdk_plugin_host: sdk_plugin_host(),
-            heap_reclaimer: None,
+            ..Default::default()
         })
         .execute();
         if limit == 1999 {
@@ -668,13 +712,9 @@ async fn build_accepts_minimal_hap_atomic_service_and_rejects_unsupported_apis()
 
     // 1. Unmodified ETS files pass semantic checking and produce an atomicService HAP.
     CheckApplication::new(CheckRequest {
-        target: "hap".into(),
-        module: None,
         project: Some(temp.path().to_path_buf()),
-        is_crossplatform: false,
-        ignore_crossplatform_check: false,
         sdk_plugin_host: sdk_plugin_host(),
-        heap_reclaimer: None,
+        ..Default::default()
     })
     .execute()
     .expect("minimal-hap atomicService variant must pass native SDK checking");
@@ -737,13 +777,9 @@ async fn build_accepts_minimal_hap_atomic_service_and_rejects_unsupported_apis()
     fs::write(&index_path, unsupported_index).expect("inject unsupported atomicService APIs");
 
     let error = CheckApplication::new(CheckRequest {
-        target: "hap".into(),
-        module: None,
         project: Some(temp.path().to_path_buf()),
-        is_crossplatform: false,
-        ignore_crossplatform_check: false,
         sdk_plugin_host: sdk_plugin_host(),
-        heap_reclaimer: None,
+        ..Default::default()
     })
     .execute()
     .expect_err("unsupported atomicService APIs must still fail semantic checking");
