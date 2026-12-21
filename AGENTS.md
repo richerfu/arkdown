@@ -131,8 +131,32 @@ Do not generate useless tests. New tests must protect real behavior, a regressio
 
 Do not add `#[cfg(test)]`, `mod tests`, test-only helper modules, or similar conditional test code inside generated production source files. Put tests in existing test locations or dedicated fixture/harness files. When deleting obsolete crates/modules, delete tests that only preserve the old boundary and replace them with coverage for the new owner.
 
-## Commit & Pull Request Guidelines
+## Commit & Pull Request Requirements (NSH)
 
-History uses conventional commit style: `feat(scope): ...`, `fix(scope): ...`, and `docs(scope): ...` with scopes such as `abc`, `profile`, or `ets-transform`. Keep commits focused on one behavioral change.
+All contributors and agents must follow the NSH convention for every commit
+and pull request. Keep each commit and PR focused on one problem.
 
-Pull requests should include a short problem statement, implementation summary, tests run, and links to relevant specs or issues. Include artifact notes only when packaging, CLI behavior, or user-visible output changes.
+- Use `<area>: <What the change does>` for both commit subjects and PR titles.
+- Choose one lowercase area. Use the crate name without `arkdown-` (such as
+  `build`, `profile`, or `ets-transform`), a layer such as `cli`, a platform,
+  or a subject such as `docs` or `ci`. For changes across areas, choose the
+  primary one.
+- Start the English description with a capitalized imperative verb. Describe
+  the effect for the reader, omit the final period, and aim for 72 characters
+  including the area. Leave the PR number to GitHub.
+- Conventional Commit prefixes such as `fix:`, `feat:`, `chore:`, and
+  `fix(build):` are forbidden.
+- Wrap the commit body at 72 columns. Explain the problem, approach, and
+  trade-offs. Small changes may omit the body. For hot path changes, include
+  before and after measurements from the relevant Arkdown workload.
+- In the PR description, summarize the problem and solution, list tests run,
+  and link related issues or specs. Include artifact notes when packaging,
+  CLI behavior, or user-visible output changes.
+
+Examples of valid subjects and titles
+
+```text
+build: Reject unknown modules in `arkdown check`
+cli: Show custom build modes in the help text
+docs: Require NSH commit subjects and pull request titles
+```
