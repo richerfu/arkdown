@@ -7,15 +7,33 @@ const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 
+const enabled = process.env.ARKDOWN_NATIVE_CHECKER_E2E === '1'
+const fixture = path.resolve(__dirname, '../../../tests/fixtures/minimal-hap')
+
+for (const flag of ['--module', '-m']) {
+  test(`check rejects an unknown module passed with ${flag}`, { skip: !enabled }, () => {
+    const cli = path.resolve(__dirname, '../js/arkdown-cli.js')
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'check', '--project', fixture, '--target', 'hap', flag, 'missing_entry'],
+      { encoding: 'utf8', timeout: 60000 },
+    )
+    assert.ifError(result.error)
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, /module 'missing_entry' does not exist in build-profile\.json5/)
+    assert.doesNotMatch(result.stdout + result.stderr, /check passed/)
+  })
+}
+
 test(
   'embedded checker reports SDK diagnostics and releases its Node callback host',
   {
-    skip: process.env.ARKDOWN_NATIVE_CHECKER_E2E !== '1',
+    skip: !enabled,
   },
   (context) => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'arkdown-crate-check-'))
     context.after(() => fs.rmSync(project, { recursive: true, force: true }))
-    fs.cpSync(path.resolve(__dirname, '../../../tests/fixtures/minimal-hap'), project, { recursive: true })
+    fs.cpSync(fixture, project, { recursive: true })
     fs.writeFileSync(
       path.join(project, 'oh-package.json5'),
       JSON.stringify({
@@ -39,7 +57,7 @@ test(
     const source = path.join(project, 'entry/src/main/ets/pages/Index.ets')
     const original = fs.readFileSync(source, 'utf8')
     ;(async () => {
-      await check({ project })
+      await check({ project, module: 'entry' })
       fs.writeFileSync(source, original + '\\nconst embeddedTypeError: number = "wrong";\\n')
       await assert.rejects(check({ project }), /not assignable to type 'number'/)
       fs.writeFileSync(source, original)
