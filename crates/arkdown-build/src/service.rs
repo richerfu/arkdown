@@ -43,7 +43,8 @@ impl BuildService {
     pub async fn execute(self) -> Result<BuildOutput> {
         let retain_bundle_graph = self.request.watch
             || self.request.preview
-            || (self.request.action.is_hot_reload() && self.request.watch_invalidation.is_none());
+            || (self.request.action.is_watch_hot_reload()
+                && self.request.watch_invalidation.is_none());
         if retain_bundle_graph {
             let mut bundle_runtime = BundleRuntime::default();
             let mut semantic_runtime = ProjectSemanticRuntime::default();
@@ -92,6 +93,17 @@ impl BuildService {
 
         let mode = request.build_mode();
         let target = request.output_target()?;
+        if request.action.is_standalone_reload()
+            && (request.watch
+                || request.preview
+                || request.watch_invalidation.is_some()
+                || !matches!(
+                    target,
+                    arkdown_core::OutputTarget::Hap | arkdown_core::OutputTarget::Hsp
+                ))
+        {
+            anyhow::bail!("ARKDOWN_HOT_RELOAD_UNSUPPORTED: one-shot hot reload requires a non-watch HAP or HSP build");
+        }
         let mut config = ArkdownConfigLoader::new(
             &project_root,
             mode,
@@ -101,6 +113,11 @@ impl BuildService {
         )
         .load()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+        if request.action.is_standalone_reload() && !config.is_debug() {
+            anyhow::bail!(
+                "ARKDOWN_HOT_RELOAD_UNSUPPORTED: one-shot hot reload requires a debug build"
+            );
+        }
         if let Some(build_version) = request.build_version.as_ref() {
             config.product.build_version = Some(build_version.clone());
         }
@@ -110,6 +127,9 @@ impl BuildService {
         let arkts_version = request
             .arkts_version
             .unwrap_or(config.product.arkts_version);
+        if request.action.is_standalone_reload() && arkts_version.is_static() {
+            anyhow::bail!("ARKDOWN_ARKTS12_RELOAD_UNSUPPORTED: the static SDK driver does not expose the 1.1 hot/cold reload protocol");
+        }
         let config = Arc::new(config);
         crate::signing::BuildSigningPlan::resolve(&request, config.as_ref())?;
 

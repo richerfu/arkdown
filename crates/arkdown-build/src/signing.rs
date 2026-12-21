@@ -87,7 +87,9 @@ impl BuildSigningPlan {
             || matches!(request.target.as_str(), "test" | "preview")
             || matches!(
                 request.action,
-                BuildAction::HotReloadCompile
+                BuildAction::HotReloadBaseline
+                    | BuildAction::HotReload
+                    | BuildAction::HotReloadCompile
                     | BuildAction::HotReloadBuild
                     | BuildAction::ColdReload
                     | BuildAction::PrepareQuickfix

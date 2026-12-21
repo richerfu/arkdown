@@ -2356,7 +2356,7 @@ pub struct BuildConfig {
   pub mode: Option<String>,
   /// Product action. Omitted performs a complete assemble.
   #[napi(
-    ts_type = "'assemble' | 'hot-reload-compile' | 'hot-reload-build' | 'cold-reload' | 'prepare-quickfix' | 'package-quickfix' | 'sign-quickfix' | 'assemble-quickfix' | 'device-test'"
+    ts_type = "'assemble' | 'hot-reload-baseline' | 'hot-reload' | 'hot-reload-compile' | 'hot-reload-build' | 'cold-reload' | 'prepare-quickfix' | 'package-quickfix' | 'sign-quickfix' | 'assemble-quickfix' | 'device-test'"
   )]
   pub action: Option<String>,
   /// Hvigor-compatible performance analysis mode. Hook event factories are
@@ -2434,6 +2434,9 @@ pub struct BuildArtifact {
 
 #[napi(object)]
 pub struct BuildResult {
+  /// Reload mode for the artifacts produced by this invocation.
+  #[napi(ts_type = "'baseline' | 'hotReload' | 'coldReload'")]
+  pub reload_mode: Option<String>,
   /// All deliverables published by this build, including unsigned/signed packages and sidecars.
   pub artifacts: Vec<String>,
   /// Structured per-artifact metadata distinguishing signed vs unsigned deliverables.
@@ -2571,7 +2574,7 @@ pub fn build<'a>(
     )
     .ok_or_else(|| {
       napi::Error::from_reason(format!(
-        "invalid build action '{}'; expected assemble, hot-reload-compile, hot-reload-build, cold-reload, prepare-quickfix, package-quickfix, sign-quickfix, assemble-quickfix, or device-test",
+        "invalid build action '{}'; expected assemble, hot-reload-baseline, hot-reload, hot-reload-compile, hot-reload-build, cold-reload, prepare-quickfix, package-quickfix, sign-quickfix, assemble-quickfix, or device-test",
         action.as_deref().unwrap_or("assemble")
       ))
     })?,
@@ -2661,6 +2664,7 @@ pub fn build<'a>(
       let summary = result?;
       let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
       Ok::<_, napi::Error>(BuildResult {
+        reload_mode: summary.reload_mode,
         artifacts: summary.artifacts,
         artifact_details: summary.artifact_details,
         signing_policy: summary.signing_policy,
@@ -2721,6 +2725,7 @@ struct PackageBuildArgs {
 }
 
 struct PackageBuildSummary {
+  reload_mode: Option<String>,
   artifacts: Vec<String>,
   artifact_details: Vec<BuildArtifact>,
   signing_policy: String,
@@ -2816,7 +2821,16 @@ async fn run_build(
     });
   }
 
+  use arkdown_build::request::BuildAction;
+  let reload_mode = match package_args.action {
+    _ if artifacts.is_empty() => None,
+    BuildAction::HotReloadBaseline => Some("baseline".to_owned()),
+    BuildAction::HotReload => Some("hotReload".to_owned()),
+    BuildAction::ColdReload => Some("coldReload".to_owned()),
+    _ => None,
+  };
   Ok(PackageBuildSummary {
+    reload_mode,
     artifacts,
     artifact_details,
     signing_policy: output.signing_policy.as_str().to_string(),

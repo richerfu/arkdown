@@ -6,6 +6,18 @@ use super::package_sign_stage::PackageSignStageInput;
 use super::*;
 
 impl BuildCoordinator {
+    pub(super) fn loader_json_path(
+        &self,
+        layout: &ModuleBuildLayout<'_>,
+        loader: &LoaderJson,
+    ) -> PathBuf {
+        if self.args.action.is_standalone_reload() {
+            Path::new(&loader.cache_path).join("loader.json")
+        } else {
+            layout.loader_json()
+        }
+    }
+
     pub(super) fn owns_source_text_lifecycle(&self, incremental: bool) -> bool {
         // APP children and multiple targets share their parent's startup snapshot.
         // Watch/hot-reload owners also retain their source leases across builds.
@@ -13,7 +25,7 @@ impl BuildCoordinator {
             && !incremental
             && !self.args.watch
             && !self.args.preview
-            && !self.args.action.is_hot_reload()
+            && !self.args.action.is_watch_hot_reload()
             && self.args.watch_invalidation.is_none()
     }
 
@@ -48,7 +60,7 @@ impl BuildCoordinator {
         let signing_plan =
             crate::signing::BuildSigningPlan::resolve_without_material_check(args, config)?;
         let package_plugins = &self.package_plugins;
-        let hot_reload_mode = args.action.is_hot_reload();
+        let hot_reload_mode = args.action.is_watch_hot_reload();
         let watch_mode =
             args.watch || args.preview || (hot_reload_mode && args.watch_invalidation.is_none());
         let collect_importers = args.watch || args.preview || hot_reload_mode;
@@ -250,6 +262,7 @@ impl BuildCoordinator {
         let distro_filter_processor = arkdown_profile::DistroFilterProcessor::new();
 
         let mut loader_jsons = Vec::new();
+        let mut standalone_reloads = Vec::new();
         let mut package_resolution_plans: BTreeMap<String, Arc<PackageResolutionPlan>> =
             BTreeMap::new();
         let mut local_native_dependencies: BTreeMap<String, Arc<[NativeCmakeLocalDependency]>> =
@@ -1166,6 +1179,23 @@ impl BuildCoordinator {
                     .collect::<Vec<_>>();
                 loader_json.apply_bytecode_har_ohm_packages(&package_names, pkg_context_info);
             }
+            if let Some(quickfix) = QuickFixTaskPlan::for_action(args.action) {
+                quickfix.validate_changes(
+                    loader_json.patch_config.as_mut(),
+                    &project_root,
+                    &module_layout,
+                    Path::new(&loader_json.cache_path),
+                )?;
+            }
+            if args.action.is_standalone_reload() {
+                let reload = HotReloadProcessor::new(&module_layout, &project_root)
+                    .prepare_standalone(args.action, loader_json.patch_config.as_ref())?;
+                loader_json.cache_path =
+                    ArtifactPathSerializer::path_to_slash_string(&reload.cache_dir())?;
+                loader_json.ace_module_build =
+                    ArtifactPathSerializer::path_to_slash_string(&reload.bundle_dir())?;
+                standalone_reloads.push(reload);
+            }
             loader_json.compiler_types = custom_type_inventory.compiler_types;
             loader_json.compiler_type_declaration_inputs = custom_type_inventory.declaration_inputs;
             if let Some(package) = module_context.module.package.as_deref() {
@@ -1768,7 +1798,7 @@ impl BuildCoordinator {
                 }
             }
 
-            let loader_json_out = module_layout.loader_json();
+            let loader_json_out = self.loader_json_path(&module_layout, &loader_json);
 
             // Scan ByteCode HAR dependencies.
             //
@@ -2167,6 +2197,7 @@ impl BuildCoordinator {
                 intermediate_writer: &intermediate_writer,
                 har_dedup_project_plan: &har_dedup_project_plan,
                 loader_jsons: &loader_jsons,
+                standalone_reloads: &standalone_reloads,
                 local_native_dependencies: &local_native_dependencies,
                 all_bc_har_deps: &all_bc_har_deps,
                 bundle_outs: &mut bundle_outs,

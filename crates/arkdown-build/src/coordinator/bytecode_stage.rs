@@ -18,6 +18,7 @@ pub(super) struct CoordinatorBytecodeStageInput<'a> {
     pub(super) progress: &'a mut Progress,
     pub(super) intermediate_writer: &'a IntermediateArtifactWriter,
     pub(super) har_dedup_project_plan: &'a HarDedupProjectPlan,
+    pub(super) standalone_reloads: &'a [StandaloneHotReload],
     pub(super) loader_jsons: &'a [ModuleBuildRecord],
     pub(super) local_native_dependencies: &'a BTreeMap<String, Arc<[NativeCmakeLocalDependency]>>,
     pub(super) all_bc_har_deps: &'a [Vec<ByteCodeHarScanEntry>],
@@ -53,6 +54,7 @@ impl BuildCoordinator {
             progress,
             intermediate_writer,
             har_dedup_project_plan,
+            standalone_reloads,
             loader_jsons,
             local_native_dependencies,
             all_bc_har_deps,
@@ -64,6 +66,7 @@ impl BuildCoordinator {
 
         // ── Step 5: ABC compilation ───────────────────────────────────────
         progress.step(5, 6, "Compiling ABC");
+        let mut reload_artifacts = Vec::new();
         for (
             bundle_index,
             (
@@ -102,12 +105,22 @@ impl BuildCoordinator {
                 .collect::<Vec<_>>();
             let module_har_dedup_plan = har_dedup_project_plan.module(&module.name);
             let module_obfuscation = &module_obfuscation_contexts[bundle_index];
+            let standalone = standalone_reloads.get(bundle_index);
             if bundle_out.bypasses_compilation() {
+                if standalone.is_some() {
+                    return Err(crate::hot_reload::HotReloadError::RestartRequired(format!(
+                        "{} has no compilable ArkTS sources",
+                        module.name
+                    ))
+                    .into());
+                }
                 continue;
             }
             let compile_target = HvigorCompileTarget::from_loader_json(loader_json, module_config);
             let effective_cache_file = if disable_abc_cache {
                 None
+            } else if let Some(run) = standalone {
+                Some(run.cache_dir().join("modules.cache"))
             } else {
                 cli_cache_file
                     .clone()
@@ -134,15 +147,17 @@ impl BuildCoordinator {
                 .collect::<Result<Vec<_>>>()?;
             let hot_reload_compile_plan = if hot_reload_task_plan.is_some() {
                 let hot_reload = HotReloadProcessor::new(&module_layout, project_root);
-                hot_reload.compile_plan(HotReloadCompileInput {
-                    patch_config: loader_json.patch_config.as_ref(),
-                    compile_mode: &loader_json.compile_mode,
-                    compile_api: config.sdk_config.compile_api_version,
-                    incremental: args.watch_invalidation.is_some(),
-                    module_source_files: &bundle_out.bundle_output.module_source_files,
-                    base_modules_abc_path: &bundle_out.bundle_output.modules_abc_path,
-                    source_maps_path: bundle_out.bundle_output.source_maps_path.as_deref(),
-                })?
+                hot_reload
+                    .with_standalone(standalone)
+                    .compile_plan(HotReloadCompileInput {
+                        patch_config: loader_json.patch_config.as_ref(),
+                        compile_mode: &loader_json.compile_mode,
+                        compile_api: config.sdk_config.compile_api_version,
+                        incremental: args.watch_invalidation.is_some(),
+                        module_source_files: &bundle_out.bundle_output.module_source_files,
+                        base_modules_abc_path: &bundle_out.bundle_output.modules_abc_path,
+                        source_maps_path: bundle_out.bundle_output.source_maps_path.as_deref(),
+                    })?
             } else {
                 None
             };
@@ -434,7 +449,15 @@ impl BuildCoordinator {
                 "build:after-bytecode-stage",
                 format_args!("module={} ok={}", module.name, bytecode_result.is_ok()),
             );
-            bytecode_result?;
+            if args.action == BuildAction::HotReload {
+                bytecode_result.map_err(|error| {
+                    crate::hot_reload::HotReloadError::RestartRequired(format!(
+                        "es2abc rejected the hot patch: {error:#}"
+                    ))
+                })?;
+            } else {
+                bytecode_result?;
+            }
 
             if quickfix_task_plan.is_none() && hot_reload_task_plan.is_none() {
                 let aot_output_dir = module_layout.aot_output_dir();
@@ -453,6 +476,15 @@ impl BuildCoordinator {
                 }
             }
 
+            if let Some(run) = standalone {
+                let plan = hot_reload_compile_plan.as_ref().ok_or_else(|| {
+                    crate::hot_reload::HotReloadError::RestartRequired(
+                        "no hot reload compilation plan".into(),
+                    )
+                })?;
+                reload_artifacts.extend(run.publish(plan)?);
+                continue;
+            }
             if hot_reload_task_plan.is_some() {
                 // HotReloadArkTS owns a persistent SDK watch worker. Its lifecycle
                 // remains open across incremental callbacks and closes only when the
@@ -461,6 +493,13 @@ impl BuildCoordinator {
             }
 
             if quickfix_task_plan.is_some() {
+                if args.action == BuildAction::ColdReload {
+                    if let Some(plan) = cold_reload_plan {
+                        reload_artifacts
+                            .push(plan.modules_abc_path.with_file_name("sourceMaps.map"));
+                        reload_artifacts.push(plan.modules_abc_path);
+                    }
+                }
                 continue;
             }
 
@@ -714,13 +753,12 @@ impl BuildCoordinator {
         }
         progress.done();
 
-        if matches!(
-            QuickFixTaskPlan::for_action(args.action).map(QuickFixTaskPlan::boundary),
-            Some(QuickFixTaskBoundary::ColdReload)
-        ) {
+        if args.action.is_standalone_reload() || args.action == BuildAction::ColdReload {
             return Ok(CoordinatorBytecodeStageOutput {
                 early_output: Some(
-                    BuildOutput::new(Vec::new()).with_signing_policy(args.signing_policy),
+                    BuildOutput::new(Vec::new())
+                        .with_additional_artifacts(reload_artifacts)
+                        .with_signing_policy(args.signing_policy),
                 ),
                 bundle_package_outs: Vec::new(),
             });

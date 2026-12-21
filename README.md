@@ -173,6 +173,61 @@ static bytecode obfuscation additionally requires its `ark_guard` executable.
 See the replacement plan for the source-backed execution model and validation
 gates.
 
+### IDE hot reload
+
+For a debug Stage HAP or HSP using ArkTS 1.1, esmodule and API 9 or later,
+put the IDE handoff in the module's `build/config/buildConfig.json`. Paths
+can be absolute or relative to the project root. Give each module separate
+baseline and patch directories.
+
+```json
+{
+  "patchConfig": {
+    "mode": "hotReload",
+    "oldMapFilePath": "entry/ide/base",
+    "changedFileList": "entry/ide/changedFileList.json",
+    "patchAbcPath": "entry/ide/patch",
+    "removeChangedFileListInSdk": "true"
+  }
+}
+```
+
+Use the `symbolMap.map` from the matching deployed debug build. To prepare
+a new baseline before editing, run the first command below. It writes
+`modules.abc`, `sourceMaps.map` and `symbolMap.map` to `oldMapFilePath`.
+The IDE owns packaging and deployment. After editing an existing source,
+write the change list and run the second command.
+
+```sh
+npx arkdown build --project . --module entry --action hot-reload-baseline
+npx arkdown build --project . --module entry --action hot-reload
+```
+
+For example, `{"modifiedFiles":["pages/Index.ets"],"removedFiles":[]}`
+selects the page relative to the module's ETS root. When present,
+`modifiedFilesV2` takes precedence and accepts entries with an absolute
+`filePath`. A single run leaves the IDE list intact. It reads the baseline
+symbol table and emits fresh `modules.abc` and `sourceMaps.map` for just
+the selected files in `patchAbcPath`.
+
+The CLI prints the reload mode and output paths. The Node.js `build` result
+exposes `reloadMode` (`baseline`, `hotReload` or `coldReload`) and `artifacts`.
+Only a successful `hotReload` result identifies a stateful patch. To use a
+persistent watcher, choose `hot-reload-compile` or `hot-reload-build`.
+Cold reload requires an explicit `cold-reload` action and `coldReload`
+configuration.
+
+On failure, ignore any previous outputs. The CLI exits with a nonzero
+status and the JS promise rejects. Use the diagnostic to choose the next step.
+
+| Diagnostic | IDE action |
+| --- | --- |
+| `ARKDOWN_HOT_RELOAD_BASELINE_MISSING` | Supply the matching debug symbol table. |
+| `ARKDOWN_HOT_RELOAD_NO_CHANGES` | Skip deployment. |
+| `ARKDOWN_HOT_RELOAD_PATCH_MODE` | Check the configured mode. Hot reload never switches to cold reload automatically. |
+| `ARKDOWN_HOT_RELOAD_RESTART_REQUIRED` | Rebuild and restart for changes such as JSON, resources or files outside the compiled graph. |
+| `ARKDOWN_RELOAD_REINSTALL_REQUIRED` | Reinstall after deletions or renames. A nonempty `removedFiles` blocks the whole one-shot hot, cold or QuickFix request. |
+
 ### BuildProfile overrides
 
 Project-wide compile-time constants can be declared in `arkdown.config.toml`:

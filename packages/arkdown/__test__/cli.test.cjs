@@ -49,7 +49,9 @@ test('package CLI parses native build options and explicit ArkTS 1.2', () => {
 test('package CLI validates typed reload and QuickFix actions', () => {
   const cli = new ArkdownPackageCli([], async () => ({ artifacts: [] }))
 
-  assert.equal(cli.parseBuildArgs(['--action', 'hot-reload-build']).action, 'hot-reload-build')
+  for (const action of ['hot-reload-baseline', 'hot-reload', 'hot-reload-compile', 'hot-reload-build']) {
+    assert.equal(cli.parseBuildArgs(['--action', action]).action, action)
+  }
   assert.equal(cli.parseBuildArgs(['--action', 'assemble-quickfix']).action, 'assemble-quickfix')
   assert.throws(
     () => cli.parseBuildArgs(['--action', 'CompileArkTS']),

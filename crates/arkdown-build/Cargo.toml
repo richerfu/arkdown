@@ -40,6 +40,7 @@ rolldown_plugin = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
@@ -51,6 +52,3 @@ junction = { workspace = true }
 
 [features]
 memory-diagnostics = ["arkdown/memory-diagnostics"]
-
-[dev-dependencies]
-tempfile = { workspace = true }

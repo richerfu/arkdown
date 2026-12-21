@@ -281,3 +281,36 @@ fn quickfix_paths_use_native_path_components_instead_of_encoded_separators() {
             .join("release")
     );
 }
+
+#[test]
+fn cold_reload_rejects_deletions_before_selecting_modified_files_and_allows_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let layout = ModuleBuildLayout::for_target_product(temp.path(), "free", "default");
+    let changed = temp.path().join("changedFileList.json");
+    let config = json!({
+        "mode": "coldReload",
+        "oldMapFilePath": temp.path(),
+        "patchAbcPath": temp.path().join("patch"),
+    });
+    let processor = ColdReloadProcessor::new(&layout, temp.path());
+    for removed in [
+        "pages/Old.ets",
+        "../resources/rawfile/logo.png",
+        "../../other/Index.ets",
+    ] {
+        for modified in [vec![], vec!["pages/New.ets", "pages/Index.ets"]] {
+            let input = json!({ "modifiedFiles": modified, "removedFiles": [removed] }).to_string();
+            write_file(&changed, &input);
+            assert!(matches!(
+                processor.compile_plan(Some(&config), &[], None),
+                Err(super::quickfix::QuickFixError::ReinstallRequired(path)) if path == removed
+            ));
+            assert_eq!(std::fs::read_to_string(&changed).unwrap(), input);
+        }
+    }
+    write_file(&changed, r#"{"removedFiles":[]}"#);
+    assert!(processor
+        .compile_plan(Some(&config), &[], None)
+        .unwrap()
+        .is_none());
+}

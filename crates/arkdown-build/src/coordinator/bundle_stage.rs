@@ -188,7 +188,7 @@ impl BuildCoordinator {
             // `this.share.projectConfig` is module-specific in latest hvigor. Seed
             // only the plugins participating in this module before cache hooks or
             // Rolldown hooks execute.
-            let loader_json_path = module_layout.loader_json();
+            let loader_json_path = self.loader_json_path(&module_layout, loader_json);
             let share = HvigorCompilePluginShareBuilder::new(HvigorCompilePluginShareInput {
                 config: module_config.as_ref(),
                 args,
@@ -254,7 +254,9 @@ impl BuildCoordinator {
             // `compileFiles` inventory and links it into `modules_static.abc`.
             // The separate `widgets.abc` pass belongs to ets2abc's dynamic
             // frontend and must not run alongside the static SDK driver.
-            let widget_compile_plan = if session.arkts_language_version.is_static() {
+            let widget_compile_plan = if session.arkts_language_version.is_static()
+                || args.action.is_standalone_reload()
+            {
                 None
             } else {
                 widget_pass.plan()?
@@ -431,7 +433,7 @@ impl BuildCoordinator {
             // on the initial hot-reload build, and `watchChangedFiles.beforeBuild`
             // writes incremental watch changes before `etsChecker` (`buildStart`)
             // and Rollup transforms run.
-            if hot_reload_task_plan.is_some() {
+            if args.action.is_watch_hot_reload() {
                 let hot_reload = HotReloadProcessor::new(&module_layout, project_root);
                 if let Some(invalidation) = args.watch_invalidation.as_ref() {
                     hot_reload.write_watch_changed_file_list(
@@ -594,7 +596,6 @@ impl BuildCoordinator {
                 .map_err(|e| anyhow::anyhow!("GeneratePkgContextInfo failed: {}", e))?;
             let runtime_packages =
                 BundleRuntimePackageInfoBuilder::new(&runtime_pkg_contexts).build();
-            let loader_json_out = module_layout.loader_json();
             let mut module_record_roots = Vec::new();
             for node in module_context.deps.nodes.values() {
                 if !matches!(
@@ -619,7 +620,7 @@ impl BuildCoordinator {
 
             let mut bundle_plan = BundlePlanBuilder::new(BundlePlanBuilderInput {
                 loader_json,
-                loader_json_path: &loader_json_out,
+                loader_json_path: &loader_json_path,
                 output_dir: PathBuf::from(&loader_json.ace_module_build),
                 config: module_config.as_ref(),
                 module_name: &module.name,
@@ -638,13 +639,15 @@ impl BuildCoordinator {
             bundle_plan.check_entry = args.check_entry;
             bundle_plan.debug_line = args.debug_line;
             bundle_plan.cache = arkdown::BundleCachePolicy {
-                cache_directory: Some(
+                cache_directory: Some(if args.action.is_standalone_reload() {
+                    cache_dir.join("oxc-transform")
+                } else {
                     module_layout
                         .default_cache_dir("bundle")
                         .join(module_target_name)
                         .join(module_config.build_mode.as_str())
-                        .join("oxc-transform"),
-                ),
+                        .join("oxc-transform")
+                }),
                 read_cache: !disable_abc_cache,
                 write_cache: !disable_abc_cache,
                 compile_env_key: bundle_compile_env.clone(),
@@ -1067,7 +1070,8 @@ impl BuildCoordinator {
                     plan: bundle_plan,
                     incremental_changes: (args.watch
                         || args.preview
-                        || (args.action.is_hot_reload() && args.watch_invalidation.is_none())
+                        || (args.action.is_watch_hot_reload()
+                            && args.watch_invalidation.is_none())
                         || (args.watch_invalidation.is_some()
                             && args.skip_resource
                             && args.skip_profile))
@@ -1129,7 +1133,12 @@ impl BuildCoordinator {
             // ets-loader's SourceMapGenerator runs during the Rollup pass, before
             // CompileArkTS. Stage the map at the same boundary so its previous cache
             // is still available for the current-pass-first merge.
-            if let Some(source_maps_path) = bundle_out.bundle_output.source_maps_path.clone() {
+            if let Some(source_maps_path) = bundle_out
+                .bundle_output
+                .source_maps_path
+                .clone()
+                .filter(|_| !args.action.is_standalone_reload())
+            {
                 // Latest ProcessHarArtifacts does not materialize
                 // `intermediates/source_map` for a ByteCode HAR, unlike HAP/HSP and a
                 // source HAR. Keep that distinction in the Rust-owned handoff rather
@@ -1197,6 +1206,13 @@ impl BuildCoordinator {
               elapsed_ms = bundle_stage_start.elapsed().as_millis(),
               "bundle stage run completed"
             );
+            // The IDE only consumes bytecode and maps. Do not persist package
+            // resources, declarations or normal build cache manifests.
+            if args.action.is_standalone_reload() {
+                bundle_outs.push((bundle_out,));
+                widget_bundle_outs.push(None);
+                continue;
+            }
             if preload_system_so_enabled {
                 PreloadSystemSoArtifactWriter::new(
                     &module_layout.preload_system_so_json(),
@@ -1355,7 +1371,7 @@ impl BuildCoordinator {
             // source-graph handoff at Rollup buildEnd. ColdReload explicitly
             // switches `isReload` on; the first HotReload build records the
             // complete graph and later watch invalidations update it.
-            if args.action.is_hot_reload() || QuickFixTaskPlan::for_action(args.action).is_some() {
+            if args.action.is_watch_hot_reload() || args.action.is_quickfix() {
                 ReloadImporterStateWriter::new(
                     &module_layout,
                     &module_layout.source().ets(),
@@ -1455,7 +1471,7 @@ impl BuildCoordinator {
                 }
             }
 
-            let loader_json_out = module_layout.loader_json();
+            let loader_json_out = self.loader_json_path(&module_layout, loader_json);
             processor
                 .write_loader_json(loader_json, &loader_json_out)
                 .map_err(|e| anyhow::anyhow!("update loader.json with importees failed: {}", e))?;

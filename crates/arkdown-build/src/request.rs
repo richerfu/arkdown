@@ -135,6 +135,8 @@ impl AnalyzeModeChoice {
 pub enum BuildAction {
     #[default]
     Assemble,
+    HotReloadBaseline,
+    HotReload,
     HotReloadCompile,
     HotReloadBuild,
     ColdReload,
@@ -149,6 +151,8 @@ impl BuildAction {
     pub fn from_name(value: &str) -> Option<Self> {
         match value {
             "assemble" => Some(Self::Assemble),
+            "hot-reload-baseline" => Some(Self::HotReloadBaseline),
+            "hot-reload" => Some(Self::HotReload),
             "hot-reload-compile" => Some(Self::HotReloadCompile),
             "hot-reload-build" => Some(Self::HotReloadBuild),
             "cold-reload" => Some(Self::ColdReload),
@@ -164,6 +168,8 @@ impl BuildAction {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Assemble => "assemble",
+            Self::HotReloadBaseline => "hot-reload-baseline",
+            Self::HotReload => "hot-reload",
             Self::HotReloadCompile => "hot-reload-compile",
             Self::HotReloadBuild => "hot-reload-build",
             Self::ColdReload => "cold-reload",
@@ -176,6 +182,14 @@ impl BuildAction {
     }
 
     pub fn is_hot_reload(self) -> bool {
+        self.is_watch_hot_reload() || self.is_standalone_reload()
+    }
+
+    pub fn is_standalone_reload(self) -> bool {
+        matches!(self, Self::HotReloadBaseline | Self::HotReload)
+    }
+
+    pub fn is_watch_hot_reload(self) -> bool {
         matches!(self, Self::HotReloadCompile | Self::HotReloadBuild)
     }
 

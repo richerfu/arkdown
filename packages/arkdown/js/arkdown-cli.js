@@ -287,6 +287,8 @@ class JsCliArgumentParser {
     this.oneOf(config, 'logLevel', ['debug', 'info', 'warn', 'error', 'silent'])
     this.oneOf(config, 'action', [
       'assemble',
+      'hot-reload-baseline',
+      'hot-reload',
       'hot-reload-compile',
       'hot-reload-build',
       'cold-reload',
@@ -561,6 +563,7 @@ class BuildCliReporter {
 
   finish(result) {
     this.summary(result.artifacts ?? [], result.elapsedMs ?? performance.now() - this.started, {
+      reloadMode: result.reloadMode,
       artifactDetails: result.artifactDetails,
       signed: result.signed,
       signingPolicy: result.signingPolicy,
@@ -582,6 +585,7 @@ class BuildCliReporter {
         }
       }
     }
+    if (metadata.reloadMode) this.write('info', `Reload mode: ${metadata.reloadMode}`)
     const paths = [...new Set(artifacts)].sort()
     if (paths.length > 0) {
       this.write('info', `\n${this.highlight('info', `Build outputs (${paths.length}):`)}`)
@@ -714,8 +718,10 @@ Options:
   --target <kind>     Output artifact: hap, hsp, har, app, or test. Defaults to hap.
   --mode <mode>       Build mode: debug, release, test, or any custom mode
                       declared in app.buildModeSet. Defaults to debug.
-  --action <action>   Build action. Defaults to assemble. Reload, QuickFix,
-                      and device-test actions select their complete Rust flow.
+  --action <action>   Build action. Defaults to assemble.
+                      hot-reload-baseline and hot-reload run once using patchConfig.
+                      hot-reload-compile and hot-reload-build start a watcher.
+                      Also supports cold-reload, QuickFix, and device-test actions.
   --analyze <mode>    Hook metrics: normal, verbose, false, or trace.
   -l, --logLevel <level>
                       Console logging: debug, info (default), warn, error, silent.
