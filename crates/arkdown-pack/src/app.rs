@@ -1,16 +1,16 @@
-//! Project-level APP packaging compatible with hvigor 6.24.3.
+//! Project-level APP packaging.
 //!
 //! The project task graph keeps orchestration in the build service, while this module
 //! owns the typed inputs, pack-info merge, module staging, and SDK packing
-//! command. The external SDK JAR is intentionally retained for APP archives:
-//! it replaces each embedded HAP/HSP `pack.info` with the project document,
-//! an archive rewrite whose byte-level behavior is part of the public format.
+//! command. The SDK rewrites embedded `pack.info` in ordinary APPs. Its
+//! installer mode must instead preserve each signed module byte for byte.
 //!
 //! Upstream owners:
 //! - `tasks/make-project-pack-info.js`
 //! - `tasks/generate-pack-res.js`
 //! - `tasks/package-app.js`
 //! - `builder/inner-java-command-builder/packing-tool-options.js`
+//! - `developtools_packing_tool/adapter/ohos/InstallerPackager.java`
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -954,7 +954,65 @@ impl<'a> AppArtifactStager<'a> {
     }
 }
 
-/// SDK APP packaging mode selected by hvigor `PackageApp`.
+/// One isolated SDK `--contents` tree. InstallerPackager.discover reads
+/// every entry, so a previous build must never contribute stale modules.
+pub struct InstallerContents {
+    root: tempfile::TempDir,
+    application: PathBuf,
+}
+
+impl InstallerContents {
+    pub fn new(bundle_name: &str) -> Result<Self, PackError> {
+        Self::validate_component(bundle_name)?;
+        let root = tempfile::tempdir()?;
+        let application = root.path().join(bundle_name);
+        fs_err::create_dir(&application)?;
+        Ok(Self { root, application })
+    }
+
+    // InstallerPackager.validatePathComponent also forbids Windows separators
+    // and drive prefixes when the packing host is Unix.
+    fn validate_component(name: &str) -> Result<(), PackError> {
+        if matches!(name, "" | "." | "..") || name.contains(['/', '\\', ':']) {
+            return Err(PackError::InvalidAppPlan(format!(
+                "invalid installer path component: {name:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Preserve custom artifact names and detect collisions before copying
+    /// a signed module or signing a normalized remote HSP into the tree.
+    pub fn destination(&self, source: &Path) -> Result<PathBuf, PackError> {
+        if !source.is_file() {
+            return Err(PackError::MissingInput(source.display().to_string()));
+        }
+        let name = source.file_name().and_then(OsStr::to_str).ok_or_else(|| {
+            PackError::InvalidAppPlan(format!("invalid installer input: {}", source.display()))
+        })?;
+        Self::validate_component(name)?;
+        if !matches!(
+            source.extension().and_then(OsStr::to_str),
+            Some("hap" | "hsp")
+        ) {
+            return Err(PackError::InvalidAppPlan(format!(
+                "installer requires .hap or .hsp archives: {name}"
+            )));
+        }
+        let path = self.application.join(name);
+        if path.try_exists()? {
+            return Err(PackError::DuplicateAppArtifactName(name.into()));
+        }
+        Ok(path)
+    }
+
+    pub fn add_signed(&self, source: &Path) -> Result<(), PackError> {
+        fs_err::copy(source, self.destination(source)?)?;
+        Ok(())
+    }
+}
+
+/// SDK modes that consume a traditional project `pack.info`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppPackageMode {
     App,
@@ -1160,12 +1218,14 @@ impl AppPackingCommand {
         &self.args
     }
 
-    fn execute(&self, output_path: &Path) -> Result<(), PackError> {
+    fn execute(&self, remove_on_failure: Option<&Path>) -> Result<(), PackError> {
         let output = Command::new(&self.program).args(&self.args).output()?;
         if output.status.success() {
             return Ok(());
         }
-        let _ = std::fs::remove_file(output_path);
+        if let Some(path) = remove_on_failure {
+            let _ = std::fs::remove_file(path);
+        }
         Err(PackError::AppPackingToolFailed {
             status: output.status.code(),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -1226,7 +1286,18 @@ impl AppPackageRunner {
         if let Some(parent) = plan.output_path.parent() {
             fs_err::create_dir_all(parent)?;
         }
-        command.execute(&plan.output_path)
+        command.execute(Some(&plan.output_path))
+    }
+
+    /// InstallerPackager.write commits atomically and owns temporary file
+    /// cleanup. A failed invocation must leave any previous APP intact.
+    pub fn pack_installer(
+        &self,
+        contents: &InstallerContents,
+        output: &Path,
+    ) -> Result<(), PackError> {
+        self.installer_command(contents.root.path(), output)?
+            .execute(None)
     }
 
     pub fn pack_hqf(&self, plan: &HqfPackagePlan) -> Result<(), PackError> {
@@ -1247,7 +1318,7 @@ impl AppPackageRunner {
         if let Some(parent) = output_path.parent() {
             fs_err::create_dir_all(parent)?;
         }
-        command.execute(output_path)
+        command.execute(Some(output_path))
     }
 
     pub fn normalize_device_types(&self, plan: &AppNormalizePlan) -> Result<(), PackError> {
@@ -1256,7 +1327,38 @@ impl AppPackageRunner {
             fs_err::remove_dir_all(&plan.output_dir)?;
         }
         fs_err::create_dir_all(&plan.output_dir)?;
-        command.execute(&plan.output_dir)
+        command.execute(Some(&plan.output_dir))
+    }
+
+    /// The SDK derives manifest.json from the modules in each application
+    /// directory. No regular APP metadata or normalization options apply.
+    pub fn installer_command(
+        &self,
+        contents: &Path,
+        output: &Path,
+    ) -> Result<AppPackingCommand, PackError> {
+        self.validate_package_tool()?;
+        if !contents.is_dir() {
+            return Err(PackError::MissingInput(contents.display().to_string()));
+        }
+        if output.extension() != Some(OsStr::new("app")) || output.starts_with(contents) {
+            return Err(PackError::InvalidAppPlan(format!(
+                "installer output must be an .app outside --contents: {}",
+                output.display()
+            )));
+        }
+        let mut command = self.base_command();
+        command.args.extend([
+            "--mode".into(),
+            "installer".into(),
+            "--contents".into(),
+            contents.as_os_str().to_owned(),
+            "--out-path".into(),
+            output.as_os_str().to_owned(),
+            "--force".into(),
+            "true".into(),
+        ]);
+        Ok(command)
     }
 
     pub fn pack_command(&self, plan: &AppPackagePlan) -> Result<AppPackingCommand, PackError> {

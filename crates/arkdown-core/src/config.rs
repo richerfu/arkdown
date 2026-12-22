@@ -299,6 +299,10 @@ pub struct BuildOption {
     /// archives are signed before the outer APP is signed.
     #[serde(default)]
     pub app_with_signed_pkg: bool,
+    /// Project `buildOption.packOptions.installerMode` selects a local
+    /// installation APP containing the signed module archives.
+    #[serde(default)]
+    pub installer_mode: bool,
     /// `buildOption.packOptions.enableSourceCodeCheck` (default true): warn
     /// when the packaged outputs contain stray source code files.
     #[serde(default = "default_true_enable_source_code_check")]

@@ -333,6 +333,7 @@ fn test_loader_json_golden_minimal_hap() {
         deduplicate_har: false,
         enable_source_code_check: true,
         app_with_signed_pkg: false,
+        installer_mode: false,
         customized_har_base_package: None,
         remove_permissions: vec![],
         aot_compile_mode: None,

@@ -1778,6 +1778,7 @@ mod target_build_execution_plan_tests {
                     preload_so: Vec::new(),
                     deduplicate_har: false,
                     app_with_signed_pkg: false,
+                    installer_mode: false,
                     enable_source_code_check: true,
                     generate_shared_tgz: None,
                     customized_har_base_package: None,

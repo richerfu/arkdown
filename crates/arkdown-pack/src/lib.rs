@@ -9,9 +9,9 @@ pub mod zip_writer;
 pub use app::{
     AppArchiveUnpacker, AppArtifactFormat, AppArtifactInput, AppArtifactRole, AppArtifactStager,
     AppModulePackageKind, AppNormalizePlan, AppPackageMode, AppPackagePlan, AppPackageRunner,
-    AppPackingCommand, HqfPackagePlan, ProjectPackInfoBuilder, ProjectPackInfoOutput,
-    RemoteHspCandidate, RemoteHspCollector, RemoteHspDependencyScope, StagedAppArtifacts,
-    UnpackedAppArtifacts,
+    AppPackingCommand, HqfPackagePlan, InstallerContents, ProjectPackInfoBuilder,
+    ProjectPackInfoOutput, RemoteHspCandidate, RemoteHspCollector, RemoteHspDependencyScope,
+    StagedAppArtifacts, UnpackedAppArtifacts,
 };
 pub use error::PackError;
 pub use integrated_hsp::{
@@ -62,6 +62,7 @@ mod tests {
                     deduplicate_har: false,
                     enable_source_code_check: true,
                     app_with_signed_pkg: false,
+                    installer_mode: false,
                     generate_shared_tgz: None,
                     customized_har_base_package: None,
                     remove_permissions: vec![],

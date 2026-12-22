@@ -57,6 +57,7 @@ fn make_config(use_normalized_ohm_url: bool) -> ArkdownConfig {
                 deduplicate_har: false,
                 enable_source_code_check: true,
                 app_with_signed_pkg: false,
+                installer_mode: false,
                 generate_shared_tgz: None,
                 customized_har_base_package: None,
                 remove_permissions: vec![],

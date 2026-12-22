@@ -166,6 +166,12 @@ impl<'a> ArkdownConfigLoader<'a> {
             mode.as_str(),
         )
         .resolve()?;
+        if build_option.installer_mode && !arkdown_core::is_harmony_os(&raw_product.runtime_os) {
+            return Err(ConfigError::ValidationError {
+                file: profile_path,
+                message: "installerMode requires runtimeOS HarmonyOS".into(),
+            });
+        }
         let arkts_version = raw_product
             .arkts_version
             .as_deref()

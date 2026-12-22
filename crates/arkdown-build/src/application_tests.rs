@@ -1175,6 +1175,7 @@ fn signing_plan_enforces_auto_skip_and_require_policies_across_targets() {
                 deduplicate_har: false,
                 enable_source_code_check: true,
                 app_with_signed_pkg: false,
+                installer_mode: false,
                 generate_shared_tgz: None,
                 customized_har_base_package: None,
                 remove_permissions: vec![],
@@ -1387,7 +1388,8 @@ fn build_output_records_distinguish_signed_unsigned_and_custom_artifact_names() 
     assert!(!unsigned_record.primary);
 
     // Demoting child records for APP assembly preserves signing status while clearing primary.
-    let demoted = child.demote_primary_records();
+    let mut demoted = child.all_artifact_records();
+    BuildOutput::demote_primary_records(&mut demoted);
     assert!(demoted.iter().all(|record| !record.primary));
     assert!(demoted
         .iter()

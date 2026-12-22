@@ -139,6 +139,7 @@ fn fixture(root: &Path) -> (ArkdownConfig, ProjectSnapshot) {
                 deduplicate_har: true,
                 enable_source_code_check: true,
                 app_with_signed_pkg: false,
+                installer_mode: false,
                 generate_shared_tgz: None,
                 customized_har_base_package: None,
                 remove_permissions: Vec::new(),

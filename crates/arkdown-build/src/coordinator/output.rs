@@ -198,13 +198,9 @@ impl BuildOutput {
 
     /// Demote primary flags when absorbing child module deliverables into an
     /// outer APP build while preserving each sub-package's signing status.
-    pub(crate) fn demote_primary_records(&self) -> Vec<BuildArtifactRecord> {
-        self.all_artifact_records()
-            .into_iter()
-            .map(|mut record| {
-                record.primary = false;
-                record
-            })
-            .collect()
+    pub(crate) fn demote_primary_records(records: &mut [BuildArtifactRecord]) {
+        for record in records {
+            record.primary = false;
+        }
     }
 }
