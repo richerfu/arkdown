@@ -36,6 +36,7 @@ fn config(project_root: &std::path::Path, build_version: Option<&str>) -> Arkdow
                 deduplicate_har: false,
                 enable_source_code_check: true,
                 app_with_signed_pkg: false,
+                installer_mode: false,
                 generate_shared_tgz: None,
                 customized_har_base_package: None,
                 remove_permissions: Vec::new(),

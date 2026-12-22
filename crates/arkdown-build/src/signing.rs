@@ -42,6 +42,20 @@ impl BuildSigningPlan {
         validate_material: bool,
     ) -> Result<Self> {
         let policy = request.signing_policy;
+        // Hvigor 00303014 / 00303008: an installer always signs both the
+        // HAP/HSP inputs and the resulting APP, including under Auto.
+        let installer = request.target == "app" && config.product.build_option.installer_mode;
+        if installer {
+            if request.fast_build_app || !request.align_device_types.is_empty() {
+                return Err(arkdown_pack::PackError::InvalidAppPlan(
+                    "installerMode cannot use fastBuildApp or ohos.align.deviceTypes".into(),
+                )
+                .into());
+            }
+            if policy == SigningPolicy::Skip {
+                anyhow::bail!("ARKDOWN_SIGNING_POLICY_CONFLICT: installerMode requires signing, --no-sign is incompatible");
+            }
+        }
         if policy == SigningPolicy::Skip && request.action == BuildAction::SignQuickfix {
             anyhow::bail!(
                 "ARKDOWN_SIGNING_POLICY_CONFLICT: --no-sign conflicts with action '{}'",
@@ -54,15 +68,16 @@ impl BuildSigningPlan {
                 policy,
                 signing_config: None,
             }),
-            SigningPolicy::Auto => Ok(Self {
+            SigningPolicy::Auto if !installer => Ok(Self {
                 policy,
                 signing_config: config.product.signing_config.clone(),
             }),
-            SigningPolicy::Require => {
+            SigningPolicy::Auto | SigningPolicy::Require => {
                 Self::validate_required_target(request, config)?;
                 let Some(signing_config) = config.product.signing_config.as_ref() else {
+                    let requirement = if installer { "installerMode" } else { "--sign" };
                     anyhow::bail!(
-                        "ARKDOWN_SIGNING_CONFIG_MISSING: --sign requires a valid signingConfig with material for product '{}' in build-profile.json5",
+                        "ARKDOWN_SIGNING_CONFIG_MISSING: {requirement} requires a valid signingConfig with material for product '{}' in build-profile.json5",
                         config.product.name
                     );
                 };

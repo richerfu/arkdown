@@ -177,6 +177,103 @@ fn prepare_hap_hsp_app_project(root: &Path) {
 }
 
 #[tokio::test]
+async fn installer_mode_requires_signed_modules_and_rejects_conflicting_project_options() {
+    let temp = tempfile::tempdir().unwrap();
+    prepare_hap_hsp_app_project(temp.path());
+    let path = temp.path().join("build-profile.json5");
+    let mut profile: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    profile["app"]["products"][0]["buildOption"]["packOptions"] = serde_json::json!({
+        "installerMode": true,
+        "fastBuildApp": false,
+        "buildAppSkipSignHap": false,
+        "appWithSignedPkg": false
+    });
+    let request = || BuildRequest {
+        project: Some(temp.path().to_path_buf()),
+        target: "app".into(),
+        mode: "debug".into(),
+        sdk_plugin_host: sdk_plugin_host(),
+        ..Default::default()
+    };
+    let reject = async |config: &serde_json::Value, request: BuildRequest, expected: &str| {
+        fs::write(&path, serde_json::to_vec(config).unwrap()).unwrap();
+        let error = BuildService::new(request).execute().await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains(expected),
+            "expected {expected}, got {error:#}"
+        );
+    };
+    reject(
+        &profile,
+        BuildRequest {
+            signing_policy: SigningPolicy::Skip,
+            ..request()
+        },
+        "ARKDOWN_SIGNING_POLICY_CONFLICT",
+    )
+    .await;
+    reject(&profile, request(), "ARKDOWN_SIGNING_MATERIAL_INVALID").await;
+    reject(
+        &profile,
+        BuildRequest {
+            fast_build_app: true,
+            ..request()
+        },
+        "fastBuildApp",
+    )
+    .await;
+    reject(
+        &profile,
+        BuildRequest {
+            align_device_types: vec!["phone".into()],
+            ..request()
+        },
+        "ohos.align.deviceTypes",
+    )
+    .await;
+    profile["app"]["signingConfigs"] = serde_json::json!([]);
+    reject(
+        &profile,
+        request(),
+        "installerMode requires a valid signingConfig",
+    )
+    .await;
+    for option in ["fastBuildApp", "buildAppSkipSignHap", "appWithSignedPkg"] {
+        let mut conflict = profile.clone();
+        conflict["app"]["products"][0]["buildOption"]["packOptions"][option] = true.into();
+        reject(&conflict, request(), option).await;
+    }
+    let settings = temp.path().join("hvigor/hvigor-config.json5");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    for (properties, expected) in [
+        (
+            serde_json::json!({"enableSignTask": false}),
+            "enableSignTask",
+        ),
+        (
+            serde_json::json!({"ohos.align.deviceTypes": "2in1"}),
+            "ohos.align.deviceTypes",
+        ),
+    ] {
+        fs::write(
+            &settings,
+            serde_json::to_vec(&serde_json::json!({"properties": properties})).unwrap(),
+        )
+        .unwrap();
+        reject(&profile, request(), expected).await;
+    }
+    fs::remove_file(settings).unwrap();
+    profile["app"]["products"][0]["runtimeOS"] = "OpenHarmony".into();
+    reject(
+        &profile,
+        request(),
+        "installerMode requires runtimeOS HarmonyOS",
+    )
+    .await;
+    assert!(!temp.path().join("build/outputs/default").exists());
+}
+
+#[tokio::test]
 async fn no_sign_skips_signing_without_touching_missing_certs_and_cleans_stale_outputs_for_hap_hsp_and_app(
 ) {
     // 1. HAP with missing certificates and pre-planted stale signed artifact.

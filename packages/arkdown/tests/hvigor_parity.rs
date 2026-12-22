@@ -757,6 +757,105 @@ fn signed_hap_hsp_and_app_hvigor_parity_report() {
   }
 }
 
+/// SDK InstallerPackager.discover/write keeps the signed HAPs and HSPs
+/// intact. Mac Hvigor 6 does not expose this mode, so use the SDK contract
+/// directly and verify both signature layers with the normal parity material.
+#[test]
+fn installer_app_preserves_signed_modules() -> Result<(), Box<dyn std::error::Error>> {
+  let fixture = repo_root().join("tests/fixtures/widget-hap");
+  if !should_run_parity(&fixture) {
+    return Ok(());
+  }
+  let temp = tempfile::tempdir()?;
+  let root = temp.path().join("widget-hap");
+  let signing = SigningParityMaterializer::new(&root, false);
+  let packer = signing.sign_tool()?.with_file_name("app_packing_tool.jar");
+  if ZipArchive::new(fs::File::open(packer)?)?
+    .by_name("ohos/InstallerPackager.class")
+    .is_err()
+  {
+    eprintln!("skipping installer APP verification on SDK without InstallerPackager");
+    return Ok(());
+  }
+  copy_clean_fixture(&fixture, &root)?;
+  materialize_local_file_dependencies(&root)?;
+  signing.materialize()?;
+  let profile_path = root.join("build-profile.json5");
+  let mut profile: Value = serde_json::from_slice(&fs::read(&profile_path)?)?;
+  profile["app"]["products"][0]["buildOption"]["packOptions"] =
+    json!({"installerMode": true, "appWithSignedPkg": false});
+  fs::write(profile_path, serde_json::to_vec(&profile)?)?;
+  let modules = profile["modules"].as_array().unwrap();
+  for module in modules {
+    let path = root
+      .join(module["srcPath"].as_str().unwrap())
+      .join("src/main/module.json5");
+    let mut value: Value = json5::from_str(&fs::read_to_string(&path)?)?;
+    value["module"]["deviceTypes"] = json!(["2in1"]);
+    fs::write(path, serde_json::to_vec(&value)?)?;
+  }
+  let args = arkdown_args(ArtifactType::App, ParityBuildMode::Debug);
+  let result = run_command("arkdown", &arkdown_program(), &args, &root);
+  assert!(
+    result.success,
+    "{}\n{}",
+    result.stdout_tail, result.stderr_tail
+  );
+  let output = root.join("build/outputs/default");
+  assert!(!output.join("pack.info").exists());
+  assert!(!output.join("widget-hap-default-all-signed.app").exists());
+  let app = fs::read(output.join("widget-hap-default-signed.app"))?;
+  ApplicationVerifier::new(&app).verify(InputFormat::Zip)?;
+  let mut archive = ZipArchive::new(Cursor::new(&app))?;
+  let manifest: Value = serde_json::from_reader(archive.by_name("manifest.json")?)?;
+  assert_eq!(manifest["version"], 1);
+  assert_eq!(manifest["distributionType"], "developer_id");
+  assert_eq!(manifest["apps"][0]["bundleName"], signing.bundle_name()?);
+  assert_eq!(manifest["apps"][0]["coreApp"], true);
+  let prefix = manifest["apps"][0]["path"].as_str().unwrap();
+  assert!(prefix.starts_with("Contents/"));
+  assert_eq!(archive.len(), 1 + modules.len());
+  for module in modules {
+    let name = module["name"].as_str().unwrap();
+    let ext = match name {
+      "widget" | "shared" => "hsp",
+      _ => "hap",
+    };
+    let filename = format!("{name}-default-signed.{ext}");
+    let path = root
+      .join(name)
+      .join("build/default/outputs/default")
+      .join(&filename);
+    let mut embedded = Vec::new();
+    archive
+      .by_name(&format!("{prefix}/{filename}"))?
+      .read_to_end(&mut embedded)?;
+    assert!(
+      embedded == fs::read(path)?,
+      "{filename} changed inside the installer"
+    );
+    ApplicationVerifier::new(&embedded).verify(InputFormat::Zip)?;
+  }
+  // The SDK rejects even one phone-only module. A failed retry must
+  // preserve the previous complete APP instead of publishing a store APP.
+  let unsigned_path = output.join("widget-hap-default-unsigned.app");
+  let unsigned = fs::read(&unsigned_path)?;
+  let entry = root.join("entry/src/main/module.json5");
+  let mut value: Value = serde_json::from_slice(&fs::read(&entry)?)?;
+  value["module"]["deviceTypes"] = json!(["phone"]);
+  fs::write(entry, serde_json::to_vec(&value)?)?;
+  let failed = run_command("arkdown", &arkdown_program(), &args, &root);
+  assert!(!failed.success, "installer accepted a phone-only entry");
+  assert!(
+    failed.stderr_tail.contains("2in1"),
+    "{}",
+    failed.stderr_tail
+  );
+  assert!(fs::read(unsigned_path)? == unsigned);
+  assert!(fs::read(output.join("widget-hap-default-signed.app"))? == app);
+  Ok(())
+}
+
 /// `SignPackagesFromApp` parity: unpack the ordinary APP, sign every embedded
 /// HAP/HSP, repack the `all` APP, and finally sign both outer APP variants.
 #[test]

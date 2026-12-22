@@ -15,8 +15,9 @@ use arkdown::plugins::factory::PackagePlugin;
 use arkdown_core::{ArkdownConfig, OutputTarget};
 use arkdown_pack::{
     AppArchiveUnpacker, AppArtifactInput, AppArtifactStager, AppModulePackageKind,
-    AppNormalizePlan, AppPackageMode, AppPackagePlan, AppPackageRunner, ProjectPackInfoBuilder,
-    RemoteHspCollector, RemoteHspDependencyScope, StagedAppArtifacts, UnpackedAppArtifacts,
+    AppNormalizePlan, AppPackageMode, AppPackagePlan, AppPackageRunner, InstallerContents,
+    PackError, ProjectPackInfoBuilder, RemoteHspCollector, RemoteHspDependencyScope,
+    StagedAppArtifacts, UnpackedAppArtifacts,
 };
 use arkdown_path::ArtifactPathSerializer;
 use arkdown_profile::{
@@ -74,6 +75,17 @@ impl AppBuildCoordinator {
 
         let signing_plan =
             BuildSigningPlan::resolve_without_material_check(&self.args, &self.config)?;
+        let installer = self.config.product.build_option.installer_mode;
+        if installer {
+            if self.session.project.bundle_type != "app" {
+                return Err(PackError::InvalidAppPlan(format!(
+                    "installerMode requires bundleType app, got '{}'",
+                    self.session.project.bundle_type
+                ))
+                .into());
+            }
+            self.session.build_options.validate_installer_modules()?;
+        }
         let project_name = self.project_name()?;
 
         if self
@@ -92,11 +104,8 @@ impl AppBuildCoordinator {
         let mut child_artifacts = self.execute_child(OutputTarget::Hsp, "hsp").await?;
         child_artifacts.extend(self.execute_child(OutputTarget::Hap, "hap").await?);
         let mut additional_artifacts = child_artifacts.all_artifact_paths();
-        let mut artifact_records = child_artifacts.demote_primary_records();
+        let mut artifact_records = child_artifacts.all_artifact_records();
         let mut project_records = Vec::new();
-        let mut app_artifacts = self.local_app_artifacts(child_artifacts.artifact_paths)?;
-        app_artifacts.extend(self.remote_app_artifacts().await?);
-
         let output_layout = AppProjectOutputLayout::new(
             &self.config.project_root,
             &project_name,
@@ -105,57 +114,27 @@ impl AppBuildCoordinator {
         );
         fs_err::create_dir_all(output_layout.output_dir())?;
 
-        let selected_package_file_names = {
-            let artifacts = app_artifacts.clone();
-            let pack_info_path = output_layout.pack_info();
-            let align_device_types = self.args.align_device_types.clone();
-            let output = crate::service::BuildService::spawn_blocking(move || {
-                ProjectPackInfoBuilder::new(&artifacts)
-                    .with_aligned_device_types(&align_device_types)
-                    .write(&pack_info_path)
-            })
-            .await
-            .context("MakeProjectPackInfo worker failed")??;
-
-            output.package_file_names
-        };
-
-        let privacy_profile = {
-            let config = self.config.clone();
-            let schema_path = config
-                .sdk_config
-                .pac_schema_path_for_runtime(&config.product.runtime_os);
-            let output = crate::service::BuildService::spawn_blocking(move || {
-                PrivacyProfileProcessor::new().process_project_privacy_profile(
-                    ProjectPrivacyProfileInput {
-                        project_root: &config.project_root,
-                        product_name: &config.product.name,
-                        modules: &config.modules,
-                        pac_schema_path: schema_path.as_deref(),
-                    },
-                )
-            })
-            .await
-            .context("ProcessProjectPrivacyProfile worker failed")??;
-
-            output
-        };
-
         let package_runner = self.package_runner()?;
-        let pack_res_path = self
-            .generate_pack_res(&package_runner, &output_layout)
-            .await?;
-
-        let staged = self
-            .package_app(
+        if installer {
+            self.package_installer(
                 &package_runner,
                 &output_layout,
-                &app_artifacts,
-                &selected_package_file_names,
-                privacy_profile.as_ref(),
-                pack_res_path.as_deref(),
+                &artifact_records,
+                &signing_plan,
             )
             .await?;
+        } else {
+            let sidecars = self
+                .package_store_app(
+                    &package_runner,
+                    &output_layout,
+                    child_artifacts.artifact_paths,
+                )
+                .await?;
+            project_records.extend(sidecars.iter().cloned().map(BuildArtifactRecord::sidecar));
+            additional_artifacts.extend(sidecars);
+        }
+        BuildOutput::demote_primary_records(&mut artifact_records);
         match self.collect_project_debug_symbols().await {
             Ok(paths) => {
                 project_records.extend(paths.iter().cloned().map(BuildArtifactRecord::sidecar));
@@ -166,7 +145,6 @@ impl AppBuildCoordinator {
               "packing app-symbol.zip failed"
             ),
         }
-        drop(staged);
 
         if let Some(all_unsigned_app) = self
             .sign_packages_from_app(&package_runner, &output_layout, &signing_plan)
@@ -207,17 +185,6 @@ impl AppBuildCoordinator {
             ));
         }
         additional_artifacts.push(unsigned_app);
-        let pack_info = output_layout.pack_info();
-        project_records.push(BuildArtifactRecord::sidecar(pack_info.clone()));
-        additional_artifacts.push(pack_info);
-        if let Some(output) = privacy_profile {
-            project_records.push(BuildArtifactRecord::sidecar(output.processed_path.clone()));
-            additional_artifacts.push(output.processed_path);
-        }
-        if let Some(pack_res) = pack_res_path {
-            project_records.push(BuildArtifactRecord::sidecar(pack_res.clone()));
-            additional_artifacts.push(pack_res);
-        }
 
         let emitted_project_records = BuildOutput::default()
             .with_artifact_records(project_records.clone())
@@ -237,6 +204,120 @@ impl AppBuildCoordinator {
             .with_additional_artifacts(additional_artifacts)
             .with_signing_policy(signing_plan.policy())
             .with_artifact_records(artifact_records))
+    }
+
+    async fn package_installer(
+        &self,
+        runner: &AppPackageRunner,
+        layout: &AppProjectOutputLayout<'_>,
+        children: &[BuildArtifactRecord],
+        signing: &BuildSigningPlan,
+    ) -> Result<()> {
+        // 00303008: select the signing tasks' actual outputs. Looking up an
+        // unsigned sibling or rewriting pack.info would invalidate the signature.
+        let modules = children
+            .iter()
+            .filter(|record| record.primary)
+            .map(|record| {
+                if !matches!(record.kind, BuildArtifactKind::Hap | BuildArtifactKind::Hsp)
+                    || record.signing != ArtifactSigningStatus::Signed
+                {
+                    return Err(PackError::InvalidAppPlan(format!(
+                        "installerMode requires a signed HAP/HSP: {}",
+                        record.path.display()
+                    )));
+                }
+                Ok(record.path.clone())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let remote = self.remote_app_artifacts().await?;
+        let config = signing.require_signing_config()?.clone();
+        let bundle_name = self.session.project.bundle_name.clone();
+        let output = layout.unsigned_app();
+        let runner = runner.clone();
+        crate::service::BuildService::spawn_blocking(move || -> Result<()> {
+            let contents = InstallerContents::new(&bundle_name)?;
+            for module in modules {
+                contents.add_signed(&module)?;
+            }
+            // Integrated remote HSP normalization changes the archive. Sign
+            // the selected bytes after normalization, before SDK discovery.
+            for artifact in remote {
+                let destination = contents.destination(&artifact.path)?;
+                SignBackendRunner::new().sign(&artifact.path, &destination, &config)?;
+            }
+            runner.pack_installer(&contents, &output).context(
+                "installerMode requires an SDK packing tool supporting --mode installer",
+            )?;
+            Ok(())
+        })
+        .await
+        .context("installerMode packaging worker failed")??;
+        Ok(())
+    }
+
+    async fn package_store_app(
+        &self,
+        runner: &AppPackageRunner,
+        output_layout: &AppProjectOutputLayout<'_>,
+        modules: Vec<PathBuf>,
+    ) -> Result<Vec<PathBuf>> {
+        let mut app_artifacts = self.local_app_artifacts(modules)?;
+        app_artifacts.extend(self.remote_app_artifacts().await?);
+
+        let selected_package_file_names = {
+            let artifacts = app_artifacts.clone();
+            let pack_info_path = output_layout.pack_info();
+            let align_device_types = self.args.align_device_types.clone();
+            let output = crate::service::BuildService::spawn_blocking(move || {
+                ProjectPackInfoBuilder::new(&artifacts)
+                    .with_aligned_device_types(&align_device_types)
+                    .write(&pack_info_path)
+            })
+            .await
+            .context("MakeProjectPackInfo worker failed")??;
+
+            output.package_file_names
+        };
+
+        let privacy_profile = {
+            let config = self.config.clone();
+            let schema_path = config
+                .sdk_config
+                .pac_schema_path_for_runtime(&config.product.runtime_os);
+            let output = crate::service::BuildService::spawn_blocking(move || {
+                PrivacyProfileProcessor::new().process_project_privacy_profile(
+                    ProjectPrivacyProfileInput {
+                        project_root: &config.project_root,
+                        product_name: &config.product.name,
+                        modules: &config.modules,
+                        pac_schema_path: schema_path.as_deref(),
+                    },
+                )
+            })
+            .await
+            .context("ProcessProjectPrivacyProfile worker failed")??;
+
+            output
+        };
+
+        let pack_res_path = self.generate_pack_res(runner, output_layout).await?;
+
+        self.package_app(
+            runner,
+            output_layout,
+            &app_artifacts,
+            &selected_package_file_names,
+            privacy_profile.as_ref(),
+            pack_res_path.as_deref(),
+        )
+        .await?;
+        let mut sidecars = vec![output_layout.pack_info()];
+        if let Some(profile) = privacy_profile {
+            sidecars.push(profile.processed_path);
+        }
+        sidecars.extend(pack_res_path);
+        Ok(sidecars)
     }
 
     async fn execute_child(
@@ -433,7 +514,7 @@ impl AppBuildCoordinator {
         selected_package_file_names: &BTreeSet<String>,
         privacy_profile: Option<&ProjectPrivacyProfileOutput>,
         pack_res_path: Option<&Path>,
-    ) -> Result<StagedAppArtifacts> {
+    ) -> Result<()> {
         let artifacts = artifacts.to_vec();
         let staged = crate::service::BuildService::spawn_blocking(move || {
             AppArtifactStager::new(&artifacts).stage()
@@ -459,7 +540,7 @@ impl AppBuildCoordinator {
         crate::service::BuildService::spawn_blocking(move || runner.pack(&plan))
             .await
             .context("PackageApp worker failed")??;
-        Ok(staged)
+        Ok(())
     }
 
     async fn normalize_app_artifacts(

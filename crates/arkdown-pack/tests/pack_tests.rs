@@ -12,9 +12,9 @@ use arkdown_pack::{
     normalize_integrated_hsps, AppArchiveUnpacker, AppArtifactInput, AppArtifactStager,
     AppModulePackageKind, AppNormalizePlan, AppPackageMode, AppPackagePlan, AppPackageRunner,
     BundledHarResourceInput, HarBundledDependencyInput, HarPackInput, HarPackageParameterInput,
-    HarVariantInput, HqfPackagePlan, HspInterfaceHarInput, HspTgzInput, IntegratedHspEntry,
-    PackError, PackInfoInput, PackInfoModuleInput, PackInput, Packager, ProjectPackInfoBuilder,
-    RemoteHspCollector, RemoteHspDependencyScope,
+    HarVariantInput, HqfPackagePlan, HspInterfaceHarInput, HspTgzInput, InstallerContents,
+    IntegratedHspEntry, PackError, PackInfoInput, PackInfoModuleInput, PackInput, Packager,
+    ProjectPackInfoBuilder, RemoteHspCollector, RemoteHspDependencyScope,
 };
 use arkdown_path::{ArtifactPath, HostPlatform};
 use flate2::write::DeflateEncoder;
@@ -96,6 +96,7 @@ fn make_config() -> Arc<ArkdownConfig> {
                 deduplicate_har: false,
                 enable_source_code_check: true,
                 app_with_signed_pkg: false,
+                installer_mode: false,
                 generate_shared_tgz: None,
                 customized_har_base_package: None,
                 remove_permissions: vec![],
@@ -2864,6 +2865,70 @@ fn fast_app_directory_is_merged_staged_and_passed_with_fast_app_mode() {
     assert!(args
         .windows(2)
         .any(|pair| { pair[0] == "--hap-path" && pair[1] == destination.to_string_lossy() }));
+}
+
+#[test]
+fn installer_command_passes_one_contents_directory_without_store_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tool = tmp.path().join("app_packing_tool.jar");
+    fs::write(&tool, b"tool").unwrap();
+    let contents = tmp.path().join("signed, 应用");
+    let output = tmp.path().join("local install.app");
+    let runner = AppPackageRunner::for_host(tool.clone(), "java.exe".into(), HostPlatform::Windows);
+    assert!(matches!(
+        runner.installer_command(&contents, &output),
+        Err(PackError::MissingInput(_))
+    ));
+    fs::create_dir(&contents).unwrap();
+    let command = runner.installer_command(&contents, &output).unwrap();
+    assert_eq!(
+        command.args(),
+        [
+            "-Dfile.encoding=GBK",
+            "-jar",
+            tool.to_str().unwrap(),
+            "--mode",
+            "installer",
+            "--contents",
+            contents.to_str().unwrap(),
+            "--out-path",
+            output.to_str().unwrap(),
+            "--force",
+            "true",
+        ]
+    );
+    for invalid in [contents.join("inside.app"), output.with_extension("APP")] {
+        assert!(matches!(
+            runner.installer_command(&contents, &invalid),
+            Err(PackError::InvalidAppPlan(_))
+        ));
+    }
+}
+
+#[test]
+fn installer_staging_isolates_builds_and_never_overwrites_another_module() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("custom.hap");
+    fs::write(&path, b"signed module").unwrap();
+    for invalid in ["", ".", "..", "../escape", "C:drive", "a\\b"] {
+        assert!(matches!(
+            InstallerContents::new(invalid),
+            Err(PackError::InvalidAppPlan(_))
+        ));
+    }
+    let first = InstallerContents::new("com.example.demo").unwrap();
+    let staged = first.destination(&path).unwrap();
+    first.add_signed(&path).unwrap();
+    fs::write(&path, b"different module").unwrap();
+    assert!(matches!(
+        first.add_signed(&path),
+        Err(PackError::DuplicateAppArtifactName(_))
+    ));
+    assert_eq!(fs::read(&staged).unwrap(), b"signed module");
+    let second = InstallerContents::new("com.example.demo").unwrap();
+    assert!(!second.destination(&path).unwrap().exists());
+    drop(first);
+    assert!(!staged.exists());
 }
 
 #[test]

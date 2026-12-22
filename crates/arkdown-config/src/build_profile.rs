@@ -408,6 +408,12 @@ pub struct RawPackOptions {
     pub deduplicate_har: bool,
     #[serde(default)]
     pub app_with_signed_pkg: bool,
+    #[serde(default)]
+    pub installer_mode: bool,
+    #[serde(default)]
+    pub fast_build_app: bool,
+    #[serde(default)]
+    pub build_app_skip_sign_hap: bool,
     /// `packOptions.enableSourceCodeCheck` (default true): warn when the
     /// packaged outputs contain stray source code files.
     #[serde(rename = "enableSourceCodeCheck", default)]
@@ -932,6 +938,7 @@ impl<'a> BuildOptionDecoder<'a> {
             .filter(|path| !path.as_os_str().is_empty())
             .map(|path| self.resolve_path(path));
 
+        let pack_options = self.raw.and_then(|option| option.pack_options.as_ref());
         Ok(arkdown_core::BuildOption {
             debuggable: self.raw.and_then(|option| option.debuggable),
             strict_mode,
@@ -940,17 +947,10 @@ impl<'a> BuildOptionDecoder<'a> {
             source_option,
             preload_system_so: self.raw.is_some_and(|option| option.preload_system_so),
             preload_so,
-            deduplicate_har: self
-                .raw
-                .and_then(|option| option.pack_options.as_ref())
-                .is_some_and(|options| options.deduplicate_har),
-            app_with_signed_pkg: self
-                .raw
-                .and_then(|option| option.pack_options.as_ref())
-                .is_some_and(|options| options.app_with_signed_pkg),
-            enable_source_code_check: self
-                .raw
-                .and_then(|option| option.pack_options.as_ref())
+            deduplicate_har: pack_options.is_some_and(|options| options.deduplicate_har),
+            app_with_signed_pkg: pack_options.is_some_and(|options| options.app_with_signed_pkg),
+            installer_mode: pack_options.is_some_and(|options| options.installer_mode),
+            enable_source_code_check: pack_options
                 .map(|options| options.enable_source_code_check)
                 .unwrap_or(true),
             generate_shared_tgz: self.raw.and_then(|option| option.generate_shared_tgz),
@@ -1392,6 +1392,25 @@ impl BuildOptionProfileInventory {
         })
     }
 
+    /// Hvigor 00303049: installer APPs require Stage modules.
+    pub fn validate_installer_modules(&self) -> Result<(), ConfigError> {
+        for module in self.modules.values() {
+            if module
+                .profile
+                .as_ref()
+                .and_then(|profile| profile.value.get("apiType"))
+                .and_then(serde_json::Value::as_str)
+                == Some("faMode")
+            {
+                return Err(ConfigError::ValidationError {
+                    file: module.path.clone(),
+                    message: "installerMode requires Stage modules, found faMode".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Return all applicable module targets in declaration order.
     pub fn applicable_targets(
         &self,
@@ -1698,7 +1717,47 @@ impl<'a> ProjectBuildOptionResolver<'a> {
                 file: self.profile_path.to_path_buf(),
                 message: error.to_string(),
             })?;
+        if let Some(pack) = raw.pack_options.as_ref().filter(|pack| pack.installer_mode) {
+            self.validate_installer_options(pack)?;
+        }
         BuildOptionDecoder::new(Some(&raw), self.project_root, self.profile_path).decode()
+    }
+
+    // Hvigor 00303086, 00303009 and 00303008. These checks apply to the
+    // effective project settings after merging build mode and product.
+    fn validate_installer_options(&self, pack: &RawPackOptions) -> Result<(), ConfigError> {
+        if pack.fast_build_app || pack.build_app_skip_sign_hap || pack.app_with_signed_pkg {
+            return Err(ConfigError::ValidationError {
+                file: self.profile_path.to_path_buf(),
+                message: "installerMode cannot be enabled with fastBuildApp, buildAppSkipSignHap or appWithSignedPkg".into(),
+            });
+        }
+        let file = self.project_root.join("hvigor").join("hvigor-config.json5");
+        if !file.is_file() {
+            return Ok(());
+        }
+        let config: serde_json::Value =
+            crate::error::parse_json5(&fs_err::read_to_string(&file)?, &file)?;
+        let Some(properties) = config.get("properties") else {
+            return Ok(());
+        };
+        if properties.get("ohos.align.deviceTypes").is_some() {
+            return Err(ConfigError::ValidationError {
+                file,
+                message: "installerMode does not support ohos.align.deviceTypes".into(),
+            });
+        }
+        if properties
+            .get("enableSignTask")
+            .is_some_and(|value| value == false || value == "false")
+        {
+            return Err(ConfigError::ValidationError {
+                file,
+                message: "installerMode requires signed HAP/HSP files, enableSignTask is false"
+                    .into(),
+            });
+        }
+        Ok(())
     }
 }
 
