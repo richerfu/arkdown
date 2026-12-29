@@ -1,8 +1,8 @@
 use oxc_allocator::{Allocator, GetAllocator, Vec as OxcVec};
 use oxc_ast::ast::{
     ArrayExpressionElement, BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression,
-    MemberExpression, NumberBase, ObjectPropertyKind, Program, PropertyKey, PropertyKind,
-    Statement, VariableDeclarationKind, VariableDeclarator,
+    MemberExpression, ObjectPropertyKind, Program, PropertyKey, Statement, VariableDeclarationKind,
+    VariableDeclarator,
 };
 use oxc_ast::builder::AstBuilder;
 use oxc_codegen::Codegen;
@@ -40,7 +40,7 @@ impl<'a> JsonModuleEmitter<'a> {
     /// exports. The whole value is always the default export.
     pub(crate) fn emit(&self) -> String {
         let allocator = Allocator::default();
-        let ast = AstBuilder::new(&allocator);
+        let ast = AstBuilder::new_fresh(&allocator);
         let program = self.program(&ast);
         Codegen::new().build(&program).code
     }
@@ -182,7 +182,6 @@ impl<'a> JsonModuleEmitter<'a> {
                         .as_f64()
                         .expect("JSON numbers are representable as f64"),
                     Some(ast.allocator().alloc_str(&raw).into()),
-                    NumberBase::Decimal,
                     ast,
                 )
             }
@@ -203,20 +202,17 @@ impl<'a> JsonModuleEmitter<'a> {
                 SPAN,
                 OxcVec::from_iter_in(
                     values.iter().map(|(key, value)| {
-                        let property_key = PropertyKey::from(Expression::new_string_literal(
+                        let property_key = PropertyKey::new_static_string_literal(
                             SPAN,
                             ast.allocator().alloc_str(key),
                             None,
                             ast,
-                        ));
+                        );
                         let property_value = Self::json_value_expression(value, ast);
                         ObjectPropertyKind::new_object_property(
                             SPAN,
-                            PropertyKind::Init,
                             property_key,
                             property_value,
-                            false,
-                            false,
                             false,
                             ast,
                         )

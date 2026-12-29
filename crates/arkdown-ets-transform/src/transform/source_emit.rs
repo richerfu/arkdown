@@ -223,38 +223,6 @@ impl HvigorTypescriptPrinter {
         .format(&scratch.allocator);
         scratch.allocator.reset();
         let source_map = generated.map.map(|source_map| {
-            let source_map = match layout.source_map.as_ref() {
-                Some(layout_map) => {
-                    // MagicString's boundary map also contains anchors that
-                    // OXC codegen never emitted. Keep only anchors that trace
-                    // an actual OXC token; otherwise the layout pass would
-                    // increase map granularity and change debugger behavior.
-                    let codegen_positions = &mut scratch.codegen_positions;
-                    codegen_positions.reserve(source_map.get_tokens().len());
-                    codegen_positions.extend(
-                        source_map
-                            .get_tokens()
-                            .map(|token| (token.get_dst_line(), token.get_dst_col())),
-                    );
-                    let mut filtered = SourceMapBuilder::default();
-                    filtered.set_source_and_content("", "");
-                    for token in layout_map.get_tokens().filter(|token| {
-                        codegen_positions.contains(&(token.get_src_line(), token.get_src_col()))
-                    }) {
-                        filtered.add_token(
-                            token.get_dst_line(),
-                            token.get_dst_col(),
-                            token.get_src_line(),
-                            token.get_src_col(),
-                            token.get_source_id(),
-                            token.get_name_id(),
-                        );
-                    }
-                    let filtered = filtered.into_sourcemap();
-                    collapse_sourcemaps(&[&source_map, &filtered])
-                }
-                None => source_map,
-            };
             if let Some(source_text) = source_text {
                 TypeScriptSourceBoundaryMapper::new(
                     source_text,
@@ -272,11 +240,15 @@ impl HvigorTypescriptPrinter {
             }
             let supplemental = &scratch.supplemental;
             let tokens = &mut scratch.tokens;
-            tokens.reserve(source_map.get_tokens().len() + supplemental.entries.len());
-            tokens.extend(
-                source_map
-                    .get_tokens()
-                    .map(|token| HvigorSourceMapToken {
+            let mut parts = source_map.into_parts();
+            tokens.reserve(parts.tokens.len() + supplemental.entries.len());
+            let originals = Self::codegen_tokens(&parts.tokens);
+            let mut record = |token: oxc_sourcemap::Token| {
+                if !supplemental
+                    .suppressed_generated_positions
+                    .contains(&(token.get_dst_line(), token.get_dst_col()))
+                {
+                    tokens.push(HvigorSourceMapToken {
                         dst_line: token.get_dst_line(),
                         dst_col: token.get_dst_col(),
                         src_line: token.get_src_line(),
@@ -284,26 +256,77 @@ impl HvigorTypescriptPrinter {
                         source_id: token.get_source_id(),
                         name_id: token.get_name_id(),
                         supplemental: false,
-                    })
-                    .filter(|token| {
-                        !supplemental
-                            .suppressed_generated_positions
-                            .contains(&(token.dst_line, token.dst_col))
-                    })
-                    .chain(
-                        supplemental
-                            .entries
-                            .iter()
-                            .map(|entry| HvigorSourceMapToken {
-                                dst_line: entry.generated_line,
-                                dst_col: entry.generated_col,
-                                src_line: entry.source_line,
-                                src_col: entry.source_col,
-                                source_id: Some(0),
-                                name_id: None,
-                                supplemental: true,
-                            }),
-                    ),
+                    });
+                }
+            };
+            if let Some(layout_map) = layout.source_map.as_ref() {
+                // MagicString's boundary map also contains anchors that
+                // OXC codegen never emitted. Keep only anchors that trace
+                // an actual OXC token; otherwise the layout pass would
+                // increase map granularity and change debugger behavior.
+                let codegen_positions = &mut scratch.codegen_positions;
+                codegen_positions.reserve(parts.tokens.len());
+                // Rolldown still uses oxc_sourcemap 10. Compose the
+                // filtered segments here, retaining the original OXC
+                // source and name tables for the final map.
+                let mut codegen = SourceMapBuilder::default();
+                codegen.set_source_and_content("", "");
+                for name in &parts.names {
+                    codegen.add_name(name);
+                }
+                for token in originals {
+                    codegen_positions.insert((token.get_dst_line(), token.get_dst_col()));
+                    codegen.add_token(
+                        token.get_dst_line(),
+                        token.get_dst_col(),
+                        token.get_src_line(),
+                        token.get_src_col(),
+                        token.get_source_id(),
+                        token.get_name_id(),
+                    );
+                }
+                let mut filtered = SourceMapBuilder::default();
+                filtered.set_source_and_content("", "");
+                for token in layout_map.get_tokens().filter(|token| {
+                    codegen_positions.contains(&(token.get_src_line(), token.get_src_col()))
+                }) {
+                    filtered.add_token(
+                        token.get_dst_line(),
+                        token.get_dst_col(),
+                        token.get_src_line(),
+                        token.get_src_col(),
+                        token.get_source_id(),
+                        token.get_name_id(),
+                    );
+                }
+                let filtered = filtered.into_sourcemap();
+                let collapsed = collapse_sourcemaps(&[&codegen.into_sourcemap(), &filtered]);
+                for token in collapsed.get_tokens() {
+                    record(oxc_sourcemap::Token::new(
+                        token.get_dst_line(),
+                        token.get_dst_col(),
+                        token.get_src_line(),
+                        token.get_src_col(),
+                        token.get_source_id(),
+                        token.get_name_id(),
+                    ));
+                }
+            } else {
+                originals.for_each(record);
+            }
+            tokens.extend(
+                supplemental
+                    .entries
+                    .iter()
+                    .map(|entry| HvigorSourceMapToken {
+                        dst_line: entry.generated_line,
+                        dst_col: entry.generated_col,
+                        src_line: entry.source_line,
+                        src_col: entry.source_col,
+                        source_id: Some(0),
+                        name_id: None,
+                        supplemental: true,
+                    }),
             );
             tokens.sort_by_key(|token| (token.dst_line, token.dst_col, !token.supplemental));
             tokens.dedup_by(|right, left| {
@@ -312,7 +335,6 @@ impl HvigorTypescriptPrinter {
 
             // Reuse the map's file, names, and sources so source IDs stay
             // stable, including unknown (`None`) source names.
-            let mut parts = source_map.into_parts();
             parts.token_chunks = None;
             parts.tokens = tokens
                 .iter()
@@ -335,6 +357,40 @@ impl HvigorTypescriptPrinter {
             code: layout.code,
             source_map,
         }
+    }
+
+    /// OXC's SourcemapBuilder::cover_line repeats the previous source
+    /// position at column zero on otherwise unmapped lines. Its regular
+    /// add_source_mapping coalesces consecutive identical positions.
+    /// process_module_files.ts uses TypeScript's emitPos, which skips
+    /// synthetic nodes. Drop only these repeats before layout tracing.
+    fn codegen_tokens(
+        tokens: &[oxc_sourcemap::Token],
+    ) -> impl Iterator<Item = oxc_sourcemap::Token> + '_ {
+        tokens
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(index, token)| {
+                if index > 0
+                    && token.get_dst_col() == 0
+                    && token.get_name_id().is_none()
+                    && token.get_source_id().is_some()
+                {
+                    let previous = tokens[index - 1];
+                    if token.get_dst_line() == previous.get_dst_line() + 1
+                        && token.get_source_id() == previous.get_source_id()
+                        && token.get_src_line() == previous.get_src_line()
+                        && token.get_src_col() == previous.get_src_col()
+                        && tokens
+                            .get(index + 1)
+                            .is_none_or(|next| next.get_dst_line() != token.get_dst_line())
+                    {
+                        return None;
+                    }
+                }
+                Some(token)
+            })
     }
 }
 
@@ -2280,16 +2336,13 @@ impl HvigorObjectLayoutKey {
             object
                 .properties
                 .iter()
-                .map(|property| match property {
-                    ObjectPropertyKind::ObjectProperty(property) if !property.computed => property
-                        .key
+                .map(|property| match property.key() {
+                    Some(key) if !key.is_computed() => key
                         .static_name()
                         .map(|name| HvigorObjectPropertyLayoutKey::Named(name.to_owned_text()))
                         .unwrap_or(HvigorObjectPropertyLayoutKey::Computed),
-                    ObjectPropertyKind::ObjectProperty(_) => {
-                        HvigorObjectPropertyLayoutKey::Computed
-                    }
-                    ObjectPropertyKind::SpreadProperty(_) => HvigorObjectPropertyLayoutKey::Spread,
+                    Some(_) => HvigorObjectPropertyLayoutKey::Computed,
+                    None => HvigorObjectPropertyLayoutKey::Spread,
                 })
                 .collect(),
         )

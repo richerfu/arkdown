@@ -13,10 +13,10 @@ use oxc_ast::ast::{
     AccessorProperty, Argument, ArrowFunctionBody, BindingIdentifier, ClassElement, Decorator,
     Expression, FormalParameterKind, FormalParameters, Function, FunctionBody, FunctionType,
     IdentifierName, MemberExpression, MethodDefinition, MethodDefinitionKind, ObjectPropertyKind,
-    PropertyDefinition, PropertyKey, PropertyKind, Statement, StaticBlock, StructElement,
-    StructStatement, TSAccessibility, TSIndexSignature, TSType, TSTypeAnnotation,
+    PropertyDefinition, PropertyKey, Statement, StaticBlock, StructElement, StructStatement,
+    TSAccessibility, TSIndexSignature, TSType, TSTypeAnnotation,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::{Span, SPAN};
 
 use crate::transform::build_fn::{
@@ -101,7 +101,7 @@ enum V2ReuseReset {
 
 impl<'a> V2RegularMember<'a> {
     fn to_class_element<'b>(self, allocator: &'b Allocator) -> ClassElement<'b> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         match self {
             Self::Method {
                 method,
@@ -444,7 +444,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
             });
         }
 
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let mut elements = OxcVec::new_in(&ast);
         let entry_span = self
             .stmt
@@ -524,7 +524,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
     }
 
     fn class_decorators(&self) -> OxcVec<'b, Decorator<'b>> {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         if !self.is_reusable_v2() {
             return OxcVec::new_in(&ast);
         }
@@ -541,7 +541,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
     }
 
     fn reusable_v2_helper_statement(&self) -> Statement<'b> {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let builder = ViewpuAstBuilder::new(self.allocator);
         let base_class = Expression::new_identifier(SPAN, GeneratedViewpuName::BASE_CLASS, &ast);
         let base_class_prototype = MemberExpression::new_static_member_expression(
@@ -576,11 +576,8 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
             OxcVec::from_value_in(
                 ObjectPropertyKind::new_object_property(
                     SPAN,
-                    PropertyKind::Init,
                     PropertyKey::new_static_identifier(SPAN, GeneratedViewpuName::GET, &ast),
                     getter,
-                    false,
-                    false,
                     false,
                     &ast,
                 ),
@@ -969,7 +966,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
     }
 
     fn field_property_element(&self, field: &V2Field<'_>) -> ClassElement<'b> {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let mut property = field.property.clone_in(self.allocator);
         if !field.is_static {
             property.value = None;
@@ -979,7 +976,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
     }
 
     fn filtered_field_decorators(&self, field: &V2Field<'_>) -> OxcVec<'b, Decorator<'b>> {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         field
             .property
             .decorators
@@ -1088,7 +1085,7 @@ impl<'a, 'b> ComponentV2Lowerer<'a, 'b> {
             })?;
         let builder = ViewpuAstBuilder::new(self.allocator);
         if kind == BuilderMethodKind::LocalBuilder {
-            let ast = AstBuilder::new(self.allocator);
+            let ast = DummyAstBuilder::new(self.allocator);
             let arrow_body = FunctionBody::new(SPAN, OxcVec::new_in(&ast), stmts, &ast);
             let arrow = Expression::new_arrow_function_expression(
                 SPAN,

@@ -3,12 +3,9 @@ use oxc_ast::ast::{
     Argument, BindingPattern, Expression, IdentifierName, MemberExpression, Statement,
     VariableDeclarationKind, VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::SPAN;
-use oxc_syntax::{
-    number::NumberBase,
-    operator::{BinaryOperator, LogicalOperator},
-};
+use oxc_syntax::operator::{BinaryOperator, LogicalOperator};
 
 use crate::transform::viewpu_emit::GeneratedViewpuName;
 
@@ -24,7 +21,7 @@ impl LocalBuilderRuntimeEmitter {
     }
 
     pub(super) fn parent_statement<'a>(&self, allocator: &'a Allocator) -> Statement<'a> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let context_stack = self.context_stack(&ast);
         let length = Expression::from(MemberExpression::new_static_member_expression(
             SPAN,
@@ -44,7 +41,7 @@ impl LocalBuilderRuntimeEmitter {
             SPAN,
             length,
             BinaryOperator::Subtraction,
-            Expression::new_numeric_literal(SPAN, 1.0, None, NumberBase::Decimal, &ast),
+            Expression::new_numeric_literal(SPAN, 1.0, None, &ast),
             &ast,
         );
         let value = Expression::from(MemberExpression::new_computed_member_expression(
@@ -88,7 +85,7 @@ impl LocalBuilderRuntimeEmitter {
         self.stack_call_statement(allocator, "pop", false)
     }
 
-    pub(super) fn guard_statement<'a>(&self, ast: &AstBuilder<'a>) -> Statement<'a> {
+    pub(super) fn guard_statement<'a>(&self, ast: &DummyAstBuilder<'a>) -> Statement<'a> {
         Statement::new_if_statement(
             SPAN,
             Expression::new_binary_expression(
@@ -114,7 +111,7 @@ impl LocalBuilderRuntimeEmitter {
         method: &str,
         pass_this: bool,
     ) -> Statement<'a> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let context_stack = self.context_stack(&ast);
         let callee = Expression::from(MemberExpression::new_static_member_expression(
             SPAN,
@@ -145,7 +142,7 @@ impl LocalBuilderRuntimeEmitter {
         )
     }
 
-    fn context_stack<'a>(&self, ast: &AstBuilder<'a>) -> Expression<'a> {
+    fn context_stack<'a>(&self, ast: &DummyAstBuilder<'a>) -> Expression<'a> {
         Expression::from(MemberExpression::new_static_member_expression(
             SPAN,
             Expression::new_identifier(SPAN, "PUV2ViewBase", ast),
@@ -155,7 +152,7 @@ impl LocalBuilderRuntimeEmitter {
         ))
     }
 
-    fn reflect_set_statement<'a>(&self, ast: &AstBuilder<'a>) -> Statement<'a> {
+    fn reflect_set_statement<'a>(&self, ast: &DummyAstBuilder<'a>) -> Statement<'a> {
         let callee = Expression::from(MemberExpression::new_static_member_expression(
             SPAN,
             Expression::new_identifier(SPAN, GeneratedViewpuName::REFLECT, ast),

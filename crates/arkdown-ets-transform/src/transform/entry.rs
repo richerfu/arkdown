@@ -2,12 +2,11 @@ use crate::text::JsStrText;
 use oxc_allocator::{Allocator, ArenaBox, CloneIn, GetAllocator, Vec as OxcVec};
 use oxc_ast::ast::{
     Argument, ArrowFunctionBody, BindingPattern, Expression, FormalParameterKind, FormalParameters,
-    IdentifierName, MemberExpression, NewExpression, ObjectPropertyKind, PropertyKey, PropertyKind,
-    Statement, VariableDeclarationKind, VariableDeclarator,
+    IdentifierName, MemberExpression, NewExpression, ObjectPropertyKind, PropertyKey, Statement,
+    VariableDeclarationKind, VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::SPAN;
-use oxc_syntax::number::NumberBase;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator};
 use std::path::PathBuf;
 
@@ -82,7 +81,9 @@ impl<'a> EntryOptions<'a> {
     fn property_name(key: &PropertyKey<'_>) -> Option<String> {
         match key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-            PropertyKey::StringLiteral(literal) => Some(literal.value.to_owned_text()),
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                Some(literal.value.to_owned_text())
+            }
             _ => None,
         }
     }
@@ -103,7 +104,7 @@ impl<'a> EntryRegistrationBlock<'a> {
 
     pub(super) fn statements<'b>(
         &self,
-        ast: AstBuilder<'b>,
+        ast: DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         runtime_names: &ArkuiRuntimeNames,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -155,7 +156,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     pub(super) fn statement<'b>(
         &self,
-        ast: AstBuilder<'b>,
+        ast: DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         runtime_names: &ArkuiRuntimeNames,
     ) -> Statement<'b> {
@@ -182,7 +183,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     fn preview_statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         runtime_names: &ArkuiRuntimeNames,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -204,7 +205,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     fn store_preview_statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         runtime_names: &ArkuiRuntimeNames,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -297,7 +298,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     fn storage_declaration<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         initializer: Expression<'b>,
     ) -> Statement<'b> {
         let binding =
@@ -315,7 +316,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     fn store_preview_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         runtime_names: &ArkuiRuntimeNames,
         entry_name: Option<&str>,
         mut entry_storage: Option<Expression<'b>>,
@@ -326,7 +327,6 @@ impl<'a> PreviewRegistrationBlock<'a> {
             SPAN,
             self.preview_components.len() as f64,
             None,
-            NumberBase::Decimal,
             ast,
         )));
         for component_name in &self.preview_components {
@@ -360,7 +360,7 @@ impl<'a> PreviewRegistrationBlock<'a> {
 
     fn entry_statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         runtime_names: &ArkuiRuntimeNames,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -426,7 +426,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Statement<'b>> {
         let Some(info) = self.info else {
@@ -453,7 +453,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn named_route_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> Statement<'b> {
         self.named_route_statement_with(ast, allocator, None, None)
@@ -461,7 +461,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn named_route_statement_with<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         route_name: Option<Expression<'b>>,
         storage: Option<Expression<'b>>,
@@ -482,7 +482,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn object_entry_statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         info: &EntryRegistrationInfo<'_>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -524,7 +524,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn route_and_storage_block<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         route_name: Expression<'b>,
         storage: Expression<'b>,
@@ -569,7 +569,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn route_block<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         route_name: Expression<'b>,
     ) -> Statement<'b> {
@@ -590,7 +590,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn route_name_declaration<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         init: Expression<'b>,
     ) -> Statement<'b> {
         let binding =
@@ -605,7 +605,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
         )
     }
 
-    fn route_name_node_not_undefined<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn route_name_node_not_undefined<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         Expression::new_binary_expression(
             SPAN,
             Expression::new_identifier(SPAN, EntryRuntimeName::ROUTENAME_NODE, ast),
@@ -622,7 +622,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_entry_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
     ) -> Statement<'b> {
@@ -748,7 +748,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_route_and_storage_condition<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
         route_operator: BinaryOperator,
@@ -786,7 +786,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_property_condition<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
         property: &'static str,
@@ -803,7 +803,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_property_comparison<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
         property: &'static str,
@@ -825,7 +825,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_property_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
         property: &'static str,
@@ -841,7 +841,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_storage_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
     ) -> Expression<'b> {
@@ -866,7 +866,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn identifier_shared_storage_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         argument: &Expression<'_>,
     ) -> Expression<'b> {
@@ -891,7 +891,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn entry_storage_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         options: &EntryOptions<'_>,
     ) -> Option<Expression<'b>> {
@@ -918,7 +918,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
         options.storage.map(|storage| storage.clone_in(allocator))
     }
 
-    fn local_storage_get_shared_call<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn local_storage_get_shared_call<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         let member = MemberExpression::new_static_member_expression(
             SPAN,
             Expression::new_identifier(SPAN, EntryRuntimeName::LOCAL_STORAGE, ast),
@@ -938,7 +938,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn card_statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         info: &EntryRegistrationInfo<'_>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Statement<'b>> {
@@ -998,7 +998,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn component_factory_arrow<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         storage: Option<Expression<'b>>,
     ) -> Expression<'b> {
         let expression = self.component_new_expression(ast, storage);
@@ -1025,7 +1025,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn component_new_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         storage: Option<Expression<'b>>,
     ) -> ArenaBox<'b, NewExpression<'b>> {
         let mut arguments = OxcVec::from_iter_in(
@@ -1055,7 +1055,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
         )
     }
 
-    fn metadata_expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn metadata_expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         let Some(info) = self.info else {
             return Expression::new_object_expression(SPAN, OxcVec::new_in(ast), ast);
         };
@@ -1094,17 +1094,14 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn string_property<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         name: &'static str,
         value: &str,
     ) -> ObjectPropertyKind<'b> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(SPAN, name, ast),
             Expression::new_string_literal(SPAN, ast.allocator().alloc_str(value), None, ast),
-            false,
-            false,
             false,
             ast,
         )
@@ -1112,7 +1109,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn call_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         callee_name: &str,
         arguments: OxcVec<'b, Argument<'b>>,
     ) -> Statement<'b> {
@@ -1132,7 +1129,7 @@ impl<'a, 'runtime> EntryRegistrationAstEmitter<'a, 'runtime> {
 
     fn member_call_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         object: &str,
         property: &str,
         arguments: OxcVec<'b, Argument<'b>>,

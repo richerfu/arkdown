@@ -1,5 +1,5 @@
 use oxc_allocator::{Allocator, ArenaVec, CloneIn, FromIn};
-use oxc_ast::{ast::*, builder::AstBuilder};
+use oxc_ast::{ast::*, builder::DummyAstBuilder};
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, SPAN};
@@ -22,7 +22,7 @@ const ANNOTATION_PREFIX: &str = "__$$ETS_ANNOTATION$$__";
 pub(crate) struct AnnotationLowerer<'a, 'facts> {
     source_id: &'facts str,
     allocator: &'a Allocator,
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
     facts: &'facts ArktsFileTypeFacts,
     failure: Option<String>,
 }
@@ -46,7 +46,7 @@ impl<'a, 'facts> AnnotationLowerer<'a, 'facts> {
         Self {
             source_id,
             allocator,
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             facts,
             failure: None,
         }
@@ -160,11 +160,8 @@ impl<'a, 'facts> AnnotationLowerer<'a, 'facts> {
             };
             properties.push(ObjectPropertyKind::new_object_property(
                 SPAN,
-                PropertyKind::Init,
                 self.property_key(property),
                 value,
-                false,
-                false,
                 false,
                 &self.ast,
             ));
@@ -254,11 +251,7 @@ impl<'a, 'facts> AnnotationLowerer<'a, 'facts> {
                 }
             };
             arguments.push(Argument::from(Expression::new_numeric_literal(
-                SPAN,
-                indicator,
-                None,
-                NumberBase::Decimal,
-                &self.ast,
+                SPAN, indicator, None, &self.ast,
             )));
         }
         Some(Expression::new_new_expression(
@@ -313,7 +306,6 @@ impl<'a, 'facts> AnnotationLowerer<'a, 'facts> {
                 SPAN,
                 text.parse::<f64>().unwrap_or(f64::NAN),
                 Some(Str::from_in(text, self.allocator)),
-                NumberBase::Decimal,
                 &self.ast,
             ),
         }
@@ -322,7 +314,7 @@ impl<'a, 'facts> AnnotationLowerer<'a, 'facts> {
     fn property_key(&self, property: &AnnotationProperty) -> PropertyKey<'a> {
         let source = property.name_text.as_str();
         if source.starts_with('\'') || source.starts_with('"') {
-            return PropertyKey::new_string_literal(
+            return PropertyKey::new_static_string_literal(
                 SPAN,
                 Str::from_in(property.name.as_str(), self.allocator),
                 Some(Str::from_in(source, self.allocator)),

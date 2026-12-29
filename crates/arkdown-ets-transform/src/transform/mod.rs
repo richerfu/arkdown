@@ -688,14 +688,14 @@ impl<'a> ArktsTransformer<'a> {
             || replacement_plans.iter().any(Option::is_some)
         {
             let entry_registration_statements = entry_registrations.statements(
-                oxc_ast::builder::AstBuilder::new(&allocator),
+                oxc_ast::builder::DummyAstBuilder::new(&allocator),
                 &allocator,
                 options.component_metadata.runtime_names(),
             );
             drop(entry_registrations);
             let preview_registration_statement = preview_registrations.map(|preview| {
                 preview.statement(
-                    oxc_ast::builder::AstBuilder::new(&allocator),
+                    oxc_ast::builder::DummyAstBuilder::new(&allocator),
                     &allocator,
                     options.component_metadata.runtime_names(),
                 )
@@ -720,10 +720,10 @@ impl<'a> ArktsTransformer<'a> {
             if let Some(statement) = preview_registration_statement {
                 body.push(statement);
             }
-            body.extend(
-                navigation_registrations
-                    .statements(&oxc_ast::builder::AstBuilder::new(&allocator), &allocator),
-            );
+            body.extend(navigation_registrations.statements(
+                &oxc_ast::builder::DummyAstBuilder::new(&allocator),
+                &allocator,
+            ));
             parsed.program.body = body;
             ViewpuProgramFinalizer::new(&allocator, &mut parsed.program)
                 .with_local_builder_context(has_local_builder_in_file)
@@ -938,7 +938,7 @@ impl<'a> ConcurrentDirectiveLowerer<'a> {
         }
         function.decorators.clear();
         if let Some(body) = function.body.as_mut() {
-            let builder = oxc_ast::builder::AstBuilder::new(self.allocator);
+            let builder = oxc_ast::builder::DummyAstBuilder::new(self.allocator);
             let directive = Directive::new(
                 SPAN,
                 oxc_ast::ast::StringLiteral::new(
@@ -2030,7 +2030,7 @@ impl<'a> ConcurrentFunctionEmitter<'a> {
     }
 
     fn statement(&self, function: &Function<'_>, exported: bool) -> Statement<'a> {
-        let ast = oxc_ast::builder::AstBuilder::new(self.allocator);
+        let ast = oxc_ast::builder::DummyAstBuilder::new(self.allocator);
         let mut function = function.clone_in(self.allocator);
         function.decorators.clear();
         if let Some(body) = function.body.as_mut() {
@@ -2059,7 +2059,7 @@ impl<'a> ConcurrentFunctionEmitter<'a> {
 /// arkdown to erase or lower.
 struct SendableClassLowerer<'a> {
     allocator: &'a Allocator,
-    ast: oxc_ast::builder::AstBuilder<'a>,
+    ast: oxc_ast::builder::DummyAstBuilder<'a>,
 }
 
 impl<'a> SendableClassLowerer<'a> {
@@ -2069,7 +2069,7 @@ impl<'a> SendableClassLowerer<'a> {
     fn new(allocator: &'a Allocator) -> Self {
         Self {
             allocator,
-            ast: oxc_ast::builder::AstBuilder::new(allocator),
+            ast: oxc_ast::builder::DummyAstBuilder::new(allocator),
         }
     }
 
@@ -2254,7 +2254,6 @@ impl<'a> SendableClassLowerer<'a> {
             PropertyKey::new_static_identifier(SPAN, "constructor", &self.ast),
             function,
             MethodDefinitionKind::Constructor,
-            false,
             false,
             false,
             false,

@@ -15,7 +15,7 @@ use oxc_ast::ast::{
     ImportDeclaration, ImportDeclarationSpecifier, ModuleExportName, Program, Statement,
     StringLiteral,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_parser::Parser;
 use oxc_span::SPAN;
 use oxc_str::Str;
@@ -76,7 +76,7 @@ impl<'a> ImportPathExpander<'a> {
 
     fn expand(&self, program: &mut Program<'a>, allocator: &'a Allocator) -> bool {
         let mut changed = false;
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let mut body = OxcVec::with_capacity_in(program.body.len(), &ast);
         let old_body = std::mem::replace(&mut program.body, OxcVec::new_in(&ast));
         for statement in old_body {
@@ -101,7 +101,7 @@ impl<'a> ImportPathExpander<'a> {
     fn expand_import<'b>(
         &self,
         import: &ImportDeclaration<'b>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
     ) -> Vec<Statement<'b>> {
         let specifier = import.source.value.as_str().unwrap_or_default();
         // Relative imports, SDK prefixed modules, SO dependencies and

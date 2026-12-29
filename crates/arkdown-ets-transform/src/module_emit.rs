@@ -4,7 +4,7 @@ use oxc_ast::ast::{
     BindingIdentifier, ExportSpecifier, ImportDeclarationSpecifier, ImportOrExportKind,
     ModuleExportName, Statement, StringLiteral,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::{Span, SPAN};
 use oxc_str::{Ident, Str};
 
@@ -79,7 +79,7 @@ impl ImportSplitEmitter {
         }
     }
 
-    pub(super) fn statements<'a>(&self, ast: &AstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
+    pub(super) fn statements<'a>(&self, ast: &DummyAstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
         let mut statements = ArenaVec::new_in(ast);
         if !self.value_bindings.is_empty() {
             statements.push(self.import_statement(ast, ImportOrExportKind::Value));
@@ -90,7 +90,7 @@ impl ImportSplitEmitter {
         statements
     }
 
-    fn type_import_statements<'a>(&self, ast: &AstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
+    fn type_import_statements<'a>(&self, ast: &DummyAstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
         let mut statements = ArenaVec::new_in(ast);
         let default_binding = self.type_bindings.iter().find_map(|binding| match binding {
             TypeImportBinding::Default {
@@ -162,7 +162,7 @@ impl ImportSplitEmitter {
 
     fn import_statement<'a>(
         &self,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         import_kind: ImportOrExportKind,
     ) -> Statement<'a> {
         let specifiers = if import_kind.is_type() {
@@ -271,7 +271,7 @@ impl ReExportSplitEmitter {
         }
     }
 
-    pub(super) fn statements<'a>(&self, ast: &AstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
+    pub(super) fn statements<'a>(&self, ast: &DummyAstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
         let mut statements = ArenaVec::new_in(ast);
         if !self.value_bindings.is_empty() {
             statements.push(self.export_statement(
@@ -286,7 +286,7 @@ impl ReExportSplitEmitter {
 
     fn export_statement<'a>(
         &self,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         bindings: &[ExportBinding],
         export_kind: ImportOrExportKind,
     ) -> Statement<'a> {
@@ -324,7 +324,7 @@ impl LocalExportSplitEmitter {
         }
     }
 
-    pub(super) fn statements<'a>(&self, ast: &AstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
+    pub(super) fn statements<'a>(&self, ast: &DummyAstBuilder<'a>) -> ArenaVec<'a, Statement<'a>> {
         let mut statements = ArenaVec::new_in(ast);
         if !self.value_bindings.is_empty() {
             statements.push(self.export_statement(
@@ -339,7 +339,7 @@ impl LocalExportSplitEmitter {
 
     fn export_statement<'a>(
         &self,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         bindings: &[ExportBinding],
         export_kind: ImportOrExportKind,
     ) -> Statement<'a> {
@@ -367,7 +367,7 @@ impl ModuleStringLiteral {
         }
     }
 
-    pub(super) fn to_ast<'a>(&self, ast: &AstBuilder<'a>) -> StringLiteral<'a> {
+    pub(super) fn to_ast<'a>(&self, ast: &DummyAstBuilder<'a>) -> StringLiteral<'a> {
         StringLiteral::new(
             SPAN,
             Str::from_str_in(&self.value, ast),
@@ -392,11 +392,11 @@ impl ModuleBindingName {
         }
     }
 
-    fn to_ast<'a>(&self, ast: &AstBuilder<'a>) -> ModuleExportName<'a> {
+    fn to_ast<'a>(&self, ast: &DummyAstBuilder<'a>) -> ModuleExportName<'a> {
         self.to_ast_with_span(ast, SPAN)
     }
 
-    fn to_ast_with_span<'a>(&self, ast: &AstBuilder<'a>, span: Span) -> ModuleExportName<'a> {
+    fn to_ast_with_span<'a>(&self, ast: &DummyAstBuilder<'a>, span: Span) -> ModuleExportName<'a> {
         match self {
             Self::Identifier(name) => {
                 ModuleExportName::new_identifier_name(span, Ident::from_str_in(name, ast), ast)

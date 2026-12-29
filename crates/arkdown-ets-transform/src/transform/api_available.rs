@@ -10,7 +10,7 @@ use oxc_ast::ast::{
     Argument, ArrowFunctionBody, BindingIdentifier, BindingPattern, Expression, FormalParameter,
     FormalParameterKind, FormalParameters, IdentifierName, IdentifierReference, Program,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk_mut, Visit, VisitMut};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, SPAN};
@@ -196,7 +196,7 @@ impl<'a> ApiAvailableMutator<'a> {
             return None;
         };
         let receiver = self.receiver(&call.callee)?;
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let mut arguments = OxcVec::with_capacity_in(call.arguments.len() + 1, &ast);
         arguments.push(Argument::from(receiver));
         arguments.extend(
@@ -216,7 +216,7 @@ impl<'a> ApiAvailableMutator<'a> {
 
     fn reference_replacement(&self, expression: &Expression<'a>) -> Option<Expression<'a>> {
         let receiver = self.direct_receiver(expression)?;
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let parameter_name = ApiAvailableParameterName::new(&receiver).into_name();
         let parameter =
             Expression::new_identifier(SPAN, ast.allocator().alloc_str(&parameter_name), &ast);
@@ -286,7 +286,7 @@ impl<'a> ApiAvailableMutator<'a> {
         if let Some(receiver) = self.direct_receiver(expression) {
             return Some(receiver);
         }
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         match expression {
             Expression::TSNonNullExpression(non_null) => self.receiver(&non_null.expression),
             Expression::ParenthesizedExpression(parenthesized) => {

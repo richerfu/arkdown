@@ -26,7 +26,7 @@ impl<'a, 'b> NavigationCreateCall<'a, 'b> {
 
     pub(super) fn statement<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         allocator: &'c Allocator,
         context: &BuildContext,
         builder_body: Option<OxcVec<'c, Statement<'c>>>,
@@ -50,7 +50,7 @@ impl<'a, 'b> NavigationCreateCall<'a, 'b> {
 
     pub(super) fn arguments<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         allocator: &'c Allocator,
         context: &BuildContext,
         builder_body: Option<OxcVec<'c, Statement<'c>>>,
@@ -107,7 +107,7 @@ impl<'a, 'b> NavigationCreateCall<'a, 'b> {
             .argument_with_allocator(argument, allocator)
     }
 
-    pub(super) fn empty_builder_arrow<'c>(&self, ast: &AstBuilder<'c>) -> Expression<'c> {
+    pub(super) fn empty_builder_arrow<'c>(&self, ast: &DummyAstBuilder<'c>) -> Expression<'c> {
         let params = FormalParameters::new(
             SPAN,
             FormalParameterKind::ArrowFormalParameters,
@@ -129,7 +129,7 @@ impl<'a, 'b> NavigationCreateCall<'a, 'b> {
 
     pub(super) fn builder_arrow<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         body_stmts: OxcVec<'c, Statement<'c>>,
     ) -> Expression<'c> {
         let params = FormalParameters::new(
@@ -173,7 +173,7 @@ impl<'a> NavigationCreateMetadata<'a> {
 
     pub(super) fn expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         context: &BuildContext,
     ) -> Expression<'b> {
         let runtime_names = context.runtime_names();
@@ -187,7 +187,6 @@ impl<'a> NavigationCreateMetadata<'a> {
         if let Some(value) = self.user_create_stack {
             properties.push(ObjectPropertyKind::new_object_property(
                 SPAN,
-                PropertyKind::Init,
                 PropertyKey::new_static_identifier(
                     SPAN,
                     ast.allocator()
@@ -195,8 +194,6 @@ impl<'a> NavigationCreateMetadata<'a> {
                     ast,
                 ),
                 Expression::new_boolean_literal(SPAN, value, ast),
-                false,
-                false,
                 false,
                 ast,
             ));
@@ -206,17 +203,14 @@ impl<'a> NavigationCreateMetadata<'a> {
 
     pub(super) fn string_property<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         name: &str,
         value: &str,
     ) -> ObjectPropertyKind<'b> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(SPAN, ast.allocator().alloc_str(name), ast),
             Expression::new_string_literal(SPAN, ast.allocator().alloc_str(value), None, ast),
-            false,
-            false,
             false,
             ast,
         )
@@ -264,7 +258,7 @@ impl<'a> BuildArgumentEmitter<'a> {
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
         {
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             OxcVec::from_iter_in(
                 arguments
                     .iter()
@@ -280,7 +274,7 @@ impl<'a> BuildArgumentEmitter<'a> {
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
         {
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             OxcVec::from_iter_in(
                 arguments
                     .iter()
@@ -307,7 +301,7 @@ impl<'a> BuildArgumentEmitter<'a> {
         match argument {
             Argument::SpreadElement(spread) => {
                 let expression = self.expression_with_allocator(&spread.argument, allocator);
-                let ast = &AstBuilder::new(allocator);
+                let ast = &DummyAstBuilder::new(allocator);
                 Argument::SpreadElement(SpreadElement::boxed(spread.span, expression, ast))
             }
             _ => argument
@@ -387,7 +381,7 @@ impl ArkuiStateStylesObjectEmitter {
         expression: &Expression<'_>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match expression {
             Expression::ObjectExpression(object) => {
                 let properties = OxcVec::from_iter_in(
@@ -439,6 +433,7 @@ impl ArkuiStateStylesObjectEmitter {
                 Self::is_leading_dot_property(&property.value)
                     || Self::should_rewrite_expression(&property.value)
             }
+            ObjectPropertyKind::MethodProperty(_) => false,
             ObjectPropertyKind::SpreadProperty(spread) => {
                 Self::should_rewrite_expression(&spread.argument)
             }
@@ -449,14 +444,13 @@ impl ArkuiStateStylesObjectEmitter {
         property: &ObjectPropertyKind<'_>,
         allocator: &'b Allocator,
     ) -> ObjectPropertyKind<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
                 if let Some((name, value)) = Self::leading_dot_property(&property.value, allocator)
                 {
                     return ObjectPropertyKind::new_object_property(
                         property.span,
-                        PropertyKind::Init,
                         PropertyKey::new_static_identifier(
                             property.span,
                             ast.allocator().alloc_str(&name),
@@ -464,21 +458,19 @@ impl ArkuiStateStylesObjectEmitter {
                         ),
                         value,
                         false,
-                        false,
-                        false,
                         ast,
                     );
                 }
                 ObjectPropertyKind::new_object_property(
                     property.span,
-                    property.kind,
                     property.key.clone_in(allocator),
                     Self::rewrite_expression(&property.value, allocator),
-                    property.method,
                     property.shorthand,
-                    property.computed,
                     ast,
                 )
+            }
+            ObjectPropertyKind::MethodProperty(method) => {
+                ObjectPropertyKind::MethodProperty(method.clone_in(allocator))
             }
             ObjectPropertyKind::SpreadProperty(spread) => ObjectPropertyKind::new_spread_property(
                 spread.span,
@@ -547,14 +539,14 @@ impl<'a, 'ctx> BuilderDispatchCallEmitter<'a, 'ctx> {
     }
 
     pub(super) fn expression<'b>(&self, allocator: &'b Allocator) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut call = self.call.clone_in(allocator);
         self.rewrite(&mut call, allocator);
         Expression::CallExpression(ArenaBox::new_in(call, ast))
     }
 
     pub(super) fn rewrite<'b>(&self, call: &mut CallExpression<'b>, allocator: &'b Allocator) {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mutable_receiver = self.mutable_receiver();
         let dispatch_target = mutable_receiver.map_or_else(
             || self.call.callee.clone_in(allocator),
@@ -601,7 +593,7 @@ impl<'a, 'ctx> BuilderDispatchCallEmitter<'a, 'ctx> {
 
     pub(super) fn arguments<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         mutable_receiver: Option<&Expression<'a>>,
     ) -> OxcVec<'b, Argument<'b>> {
@@ -711,7 +703,7 @@ impl<'a> BuilderMethodCallEmitter<'a> {
 
     pub(super) fn statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> Statement<'b> {
         let target = self.target.map_or_else(
@@ -760,7 +752,7 @@ impl<'a> BuilderMethodCallEmitter<'a> {
 
     pub(super) fn optional_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> Statement<'b> {
         let target = self.target.map_or_else(
@@ -813,7 +805,7 @@ impl<'a> BuilderMethodCallEmitter<'a> {
 
     pub(super) fn arguments<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
         // SDK process_component_build.js::processComponentChild routes
@@ -840,7 +832,7 @@ impl<'a> BuilderMethodCallEmitter<'a> {
 
     pub(super) fn proxy_argument<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> Option<Argument<'b>> {
         let [argument] = self.arguments else {
@@ -894,7 +886,7 @@ impl<'a> BuilderParamProxyObjectEmitter<'a> {
         object: &ObjectExpression<'_>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let properties = OxcVec::from_iter_in(
             object
                 .properties
@@ -910,21 +902,19 @@ impl<'a> BuilderParamProxyObjectEmitter<'a> {
         property: &ObjectPropertyKind<'_>,
         allocator: &'b Allocator,
     ) -> ObjectPropertyKind<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
                 let value = self.arrow_expression(&property.value, allocator);
                 ObjectPropertyKind::new_object_property(
                     property.span,
-                    property.kind,
                     property.key.clone_in(allocator),
                     value,
-                    false,
                     property.shorthand,
-                    property.computed,
                     ast,
                 )
             }
+            ObjectPropertyKind::MethodProperty(_) => property.clone_in(allocator),
             ObjectPropertyKind::SpreadProperty(spread) => {
                 let value = BuildArgumentEmitter::new()
                     .with_context(self.context)
@@ -939,7 +929,7 @@ impl<'a> BuilderParamProxyObjectEmitter<'a> {
         value: &Expression<'_>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let return_value = self.return_expression(value, allocator);
         let body = ArrowFunctionBody::from(return_value);
         Expression::new_arrow_function_expression(
@@ -1007,7 +997,7 @@ impl<'a> BuilderParamProxyObjectEmitter<'a> {
         name: &str,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let backing = self.computed_member(ast, receiver, &format!("__{name}"));
         let consequent = self.computed_member(ast, receiver, &format!("__{name}"));
         let alternate = self.computed_member(ast, receiver, name);
@@ -1016,7 +1006,7 @@ impl<'a> BuilderParamProxyObjectEmitter<'a> {
 
     pub(super) fn computed_member<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         receiver: BuilderProxyReceiver,
         name: &str,
     ) -> Expression<'b> {

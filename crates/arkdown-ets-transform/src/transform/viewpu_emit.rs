@@ -12,11 +12,11 @@ use oxc_ast::ast::{
     ClassHeritage, ClassType, Declaration, Decorator, ExportDeclaration, ExportDefaultDeclaration,
     Expression, FormalParameter, FormalParameterKind, FormalParameters, Function, FunctionBody,
     FunctionType, IdentifierName, MemberExpression, MethodDefinitionKind, MethodDefinitionType,
-    NumberBase, PropertyDefinition, PropertyDefinitionType, PropertyKey, Statement,
-    TSAccessibility, TSInterfaceBody, TSInterfaceDeclaration, TSSignature, TSType,
-    TSTypeAnnotation, TSTypeName, TSTypeParameterInstantiation,
+    PropertyDefinition, PropertyDefinitionType, PropertyKey, Statement, TSAccessibility,
+    TSInterfaceBody, TSInterfaceDeclaration, TSSignature, TSType, TSTypeAnnotation, TSTypeName,
+    TSTypeParameterInstantiation,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 
@@ -140,7 +140,7 @@ pub(crate) struct ViewpuStatementAstEmitter;
 
 impl ViewpuStatementAstEmitter {
     pub(crate) fn observe_component_creation_ast_statement<'b>(
-        ast: AstBuilder<'b>,
+        ast: DummyAstBuilder<'b>,
         use_parent_context: bool,
         global_builder_parameter: Option<&str>,
         component_name: &str,
@@ -160,7 +160,7 @@ impl ViewpuStatementAstEmitter {
     }
 
     pub(crate) fn observe_transition_creation_ast_statement<'b>(
-        ast: AstBuilder<'b>,
+        ast: DummyAstBuilder<'b>,
         use_parent_context: bool,
         global_builder_parameter: Option<&str>,
         runtime_names: &ArkuiRuntimeNames,
@@ -178,7 +178,7 @@ impl ViewpuStatementAstEmitter {
     }
 
     fn observe_component_creation_with_marker<'b>(
-        ast: AstBuilder<'b>,
+        ast: DummyAstBuilder<'b>,
         use_parent_context: bool,
         global_builder_parameter: Option<&str>,
         component: Expression<'b>,
@@ -217,7 +217,7 @@ struct ViewpuAstEmitter;
 
 impl ViewpuAstEmitter {
     fn view_context_expression<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         use_parent_context: bool,
     ) -> Expression<'b> {
         if !use_parent_context {
@@ -233,7 +233,7 @@ impl ViewpuAstEmitter {
     }
 
     fn observe_arrow_function_with_statements<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         runtime_names: &ArkuiRuntimeNames,
         global_builder_parameter: Option<&str>,
         statements: OxcVec<'b, Statement<'b>>,
@@ -286,7 +286,10 @@ impl ViewpuAstEmitter {
         )
     }
 
-    fn formal_parameter<'b>(ast: &AstBuilder<'b>, name: &str) -> oxc_ast::ast::FormalParameter<'b> {
+    fn formal_parameter<'b>(
+        ast: &DummyAstBuilder<'b>,
+        name: &str,
+    ) -> oxc_ast::ast::FormalParameter<'b> {
         FormalParameter::new(
             SPAN,
             OxcVec::new_in(ast),
@@ -370,7 +373,7 @@ impl<'a> ParamsInterfaceAstEmitter<'a> {
 
     pub(crate) fn statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> Statement<'b> {
         let declaration = self.declaration(ast, allocator);
@@ -387,7 +390,7 @@ impl<'a> ParamsInterfaceAstEmitter<'a> {
 
     fn declaration<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> oxc_allocator::Box<'b, oxc_ast::ast::TSInterfaceDeclaration<'b>> {
         let body = TSInterfaceBody::boxed(
@@ -414,12 +417,11 @@ impl<'a> ParamsInterfaceAstEmitter<'a> {
     fn property_signature<'b>(
         &self,
         field: &ParamsInterfaceField<'_>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> TSSignature<'b> {
         TSSignature::new_ts_property_signature(
             field.source_span,
-            false,
             field.optional,
             false,
             PropertyKey::new_static_identifier(
@@ -442,7 +444,7 @@ impl<'a> ParamsInterfaceAstEmitter<'a> {
     ) -> oxc_allocator::Box<'b, TSTypeAnnotation<'b>> {
         ArenaBox::new_in(
             (**annotation).clone_in(allocator),
-            &AstBuilder::new(allocator),
+            &DummyAstBuilder::new(allocator),
         )
     }
 }
@@ -469,7 +471,7 @@ impl<'a> TopLevelFunctionAstEmitter<'a> {
         G: FnOnce(&'b Allocator) -> Option<oxc_allocator::Box<'b, TSTypeAnnotation<'b>>>,
         H: FnOnce(&'b Allocator) -> OxcVec<'b, Statement<'b>>,
     {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         self.statement(
             &ast,
             formal_parameters(allocator),
@@ -480,7 +482,7 @@ impl<'a> TopLevelFunctionAstEmitter<'a> {
 
     fn statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         formal_params: oxc_allocator::Box<'b, FormalParameters<'b>>,
         return_type: Option<oxc_allocator::Box<'b, TSTypeAnnotation<'b>>>,
         body_statements: OxcVec<'b, Statement<'b>>,
@@ -499,7 +501,7 @@ impl<'a> TopLevelFunctionAstEmitter<'a> {
 
     fn declaration<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         formal_params: oxc_allocator::Box<'b, FormalParameters<'b>>,
         return_type: Option<oxc_allocator::Box<'b, TSTypeAnnotation<'b>>>,
         body_statements: OxcVec<'b, Statement<'b>>,
@@ -543,14 +545,14 @@ pub(crate) struct ViewpuClassDeclaration<'a> {
 
 pub(crate) struct ViewpuAstBuilder<'a> {
     allocator: &'a Allocator,
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
 }
 
 impl<'a> ViewpuAstBuilder<'a> {
     pub(crate) fn new(allocator: &'a Allocator) -> Self {
         Self {
             allocator,
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
         }
     }
 
@@ -700,13 +702,7 @@ impl<'a> ViewpuAstBuilder<'a> {
     }
 
     pub(crate) fn minus_one_expression(&self) -> Expression<'a> {
-        let value = Expression::new_numeric_literal(
-            SPAN,
-            1.0,
-            Some("1".into()),
-            NumberBase::Decimal,
-            &self.ast,
-        );
+        let value = Expression::new_numeric_literal(SPAN, 1.0, Some("1".into()), &self.ast);
         Expression::new_unary_expression(SPAN, UnaryOperator::UnaryNegation, value, &self.ast)
     }
 
@@ -1190,13 +1186,13 @@ impl<'a> ViewpuAstBuilder<'a> {
 }
 
 pub(crate) struct ViewpuMemberAstEmitter<'a> {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
 }
 
 impl<'a> ViewpuMemberAstEmitter<'a> {
     pub(crate) fn new(allocator: &'a Allocator) -> Self {
         Self {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
         }
     }
 
@@ -1310,7 +1306,6 @@ impl<'a> ViewpuMemberAstEmitter<'a> {
             key,
             func,
             method_kind,
-            false,
             is_static,
             false,
             false,
@@ -1383,7 +1378,6 @@ impl<'a> ViewpuMemberAstEmitter<'a> {
             false,
             false,
             false,
-            false,
             accessibility,
             &self.ast,
         )
@@ -1436,7 +1430,6 @@ impl<'a> ViewpuMemberAstEmitter<'a> {
             key,
             func,
             MethodDefinitionKind::Set,
-            false,
             false,
             false,
             false,
@@ -1498,7 +1491,6 @@ impl<'a> ViewpuMemberAstEmitter<'a> {
             type_annotation,
             None,
             false,
-            false,
             source.declare,
             source.r#override,
             source.optional,
@@ -1534,7 +1526,6 @@ impl<'a> ViewpuMemberAstEmitter<'a> {
             key,
             type_annotation,
             value,
-            false,
             false,
             false,
             false,

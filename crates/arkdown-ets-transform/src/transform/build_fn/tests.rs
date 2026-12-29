@@ -2,7 +2,7 @@ use super::*;
 use oxc_allocator::Allocator;
 use oxc_allocator::Vec as OxcVec;
 use oxc_ast::ast::{Declaration, StructElement};
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_codegen::{Codegen, CodegenOptions, IndentChar};
 use oxc_parser::Parser;
 use oxc_span::{SourceType, Span, SPAN};
@@ -120,7 +120,7 @@ fn lower_build_body_with_component_context_and_module(
     )
     .with_type_facts(type_facts, 11);
     let allocator = Allocator::default();
-    let ast = AstBuilder::new(&allocator);
+    let ast = DummyAstBuilder::new(&allocator);
     let statements = plan.statements(&allocator)?;
     let program = oxc_ast::ast::Program::new(
         SPAN,

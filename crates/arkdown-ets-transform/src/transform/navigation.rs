@@ -14,7 +14,7 @@ use oxc_ast::ast::{
     Argument, Expression, FormalParameterKind, FormalParameters, Function, FunctionBody,
     FunctionType, Statement,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::SPAN;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -199,7 +199,7 @@ impl NavigationBuilderRegistrationBlock {
 
     pub(super) fn statements<'a>(
         &self,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
     ) -> OxcVec<'a, Statement<'a>> {
         if self.routes.is_empty() {
@@ -228,7 +228,7 @@ impl<'a> NavigationBuilderRegistrationAstEmitter<'a> {
 
     fn statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Statement<'b>> {
         let mut registrations = OxcVec::new_in(ast);
@@ -302,7 +302,7 @@ impl<'a> NavigationBuilderRegistrationAstEmitter<'a> {
 
     fn registration_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         route: &NavigationRoute,
     ) -> Statement<'b> {

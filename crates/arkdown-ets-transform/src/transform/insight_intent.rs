@@ -465,7 +465,9 @@ impl<'p, 'a> StaticValueInventory<'p, 'a> {
                 let mut values = Map::new();
                 for property in &object.properties {
                     match property {
-                        ObjectPropertyKind::ObjectProperty(property) if !property.computed => {
+                        ObjectPropertyKind::ObjectProperty(property)
+                            if !property.key.is_computed() =>
+                        {
                             let Some(name) = property.key.static_name() else {
                                 return Err(StaticValueError::Unsupported);
                             };

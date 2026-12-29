@@ -878,22 +878,12 @@ impl RolldownEtsTransformer {
         parts.tokens = parts
             .tokens
             .iter()
-            .filter_map(|token| {
-                let source_id = token.get_source_id()?;
-                if !mapped_intermediate_positions
-                    .contains(&(token.get_src_line(), token.get_src_col()))
-                {
-                    return None;
-                }
-                Some(oxc_sourcemap::Token::new(
-                    token.get_dst_line(),
-                    token.get_dst_col(),
-                    token.get_src_line(),
-                    token.get_src_col(),
-                    Some(source_id),
-                    token.get_name_id(),
-                ))
+            .filter(|token| {
+                token.get_source_id().is_some()
+                    && mapped_intermediate_positions
+                        .contains(&(token.get_src_line(), token.get_src_col()))
             })
+            .copied()
             .collect();
         let filtered_reprint = rolldown_sourcemap::SourceMap::from(parts);
         Ok(

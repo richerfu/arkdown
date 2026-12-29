@@ -27,7 +27,6 @@ oxc_span      = { workspace = true }
 oxc_sourcemap = { workspace = true }
 oxc_str       = { workspace = true }
 oxc_syntax    = { workspace = true }
-rolldown_sourcemap = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -6,7 +6,7 @@ use oxc_ast::ast::{
     Expression, FormalParameter, FormalParameterKind, FormalParameters, FunctionBody,
     IdentifierName, MemberExpression, Statement, VariableDeclarationKind, VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::{GetSpan, SPAN};
 use oxc_syntax::operator::UnaryOperator;
 
@@ -37,7 +37,7 @@ impl<'a, 'b> IterationComponent<'a, 'b> {
 
     pub(super) fn lazy_list_item_creation2_statement<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         allocator: &'c Allocator,
         attributes: &[LeafAttribute<'_>],
         builder_methods: &FxHashSet<String>,
@@ -142,7 +142,7 @@ impl IterationArgument {
 pub(super) struct IterationFormalParameters;
 
 impl IterationFormalParameters {
-    pub(super) fn empty<'a>(ast: &AstBuilder<'a>) -> FormalParameters<'a> {
+    pub(super) fn empty<'a>(ast: &DummyAstBuilder<'a>) -> FormalParameters<'a> {
         FormalParameters::new(
             SPAN,
             FormalParameterKind::ArrowFormalParameters,
@@ -153,7 +153,7 @@ impl IterationFormalParameters {
     }
 
     pub(super) fn from_names<'a, const N: usize>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         names: [&str; N],
     ) -> FormalParameters<'a> {
         FormalParameters::new(
@@ -186,7 +186,7 @@ impl IterationFormalParameters {
     }
 
     pub(super) fn render_callback<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         context: &BuildContext,
     ) -> FormalParameters<'a> {
         let mut params = Self::from_names(
@@ -222,7 +222,7 @@ impl IterationFormalParameters {
     }
 
     pub(super) fn for_each_generator<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         item: Option<&FormalParameter<'_>>,
         index: Option<&FormalParameter<'_>>,
@@ -245,7 +245,7 @@ impl IterationFormalParameters {
     }
 
     pub(super) fn from_source<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         params: &FormalParameters<'_>,
     ) -> FormalParameters<'a> {
@@ -264,7 +264,7 @@ impl IterationFormalParameters {
     }
 
     fn for_each_item_parameter<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         item_binding_name: &str,
     ) -> FormalParameter<'a> {
         FormalParameter::new(
@@ -290,7 +290,7 @@ pub(super) struct IterationAstStatement;
 
 impl IterationAstStatement {
     pub(super) fn const_arrow_function<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         name: &str,
         params: FormalParameters<'a>,
         statements: OxcVec<'a, Statement<'a>>,
@@ -299,7 +299,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn const_arrow_function_with_params<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         name: &str,
         params: FormalParameters<'a>,
         statements: OxcVec<'a, Statement<'a>>,
@@ -323,7 +323,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn item_creation_call<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         context: &BuildContext,
     ) -> Statement<'a> {
         let callee = Expression::new_identifier(
@@ -363,7 +363,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn lazy_list_item_creation<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         component: &ArkUIComponentExpression<'_>,
         context: &BuildContext,
@@ -426,7 +426,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn observed_item_create<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         component_name: &str,
         source_arguments: &[Argument<'_>],
@@ -468,7 +468,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn for_each_update<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         context: &BuildContext,
         data: Expression<'a>,
@@ -485,7 +485,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn lazy_for_each_create<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         context: &BuildContext,
         data: Expression<'a>,
@@ -495,7 +495,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn item_binding_declaration<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         item_param: &FormalParameter<'_>,
         context: &BuildContext,
@@ -505,7 +505,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn member_call<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         object: Expression<'a>,
         method_name: &str,
@@ -525,7 +525,7 @@ impl IterationAstStatement {
         Statement::new_expression_statement(SPAN, call, ast)
     }
 
-    pub(super) fn identifier_call<'a>(ast: &AstBuilder<'a>, name: &str) -> Statement<'a> {
+    pub(super) fn identifier_call<'a>(ast: &DummyAstBuilder<'a>, name: &str) -> Statement<'a> {
         Statement::new_expression_statement(
             SPAN,
             Expression::new_call_expression(
@@ -541,7 +541,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn const_declaration<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         name: &str,
         init: Expression<'a>,
     ) -> Statement<'a> {
@@ -557,7 +557,10 @@ impl IterationAstStatement {
         )
     }
 
-    pub(super) fn view_context<'a>(ast: &AstBuilder<'a>, context: &BuildContext) -> Expression<'a> {
+    pub(super) fn view_context<'a>(
+        ast: &DummyAstBuilder<'a>,
+        context: &BuildContext,
+    ) -> Expression<'a> {
         if !context.use_parent_context {
             return Expression::new_this_expression(SPAN, ast);
         }
@@ -572,7 +575,7 @@ impl IterationAstStatement {
     }
 
     fn lazy_list_item_not_initial_render<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         context: &BuildContext,
     ) -> Statement<'a> {
@@ -605,7 +608,7 @@ impl IterationAstStatement {
     }
 
     pub(super) fn static_call<'a>(
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         object_name: &str,
         method_name: &str,
@@ -633,14 +636,14 @@ pub(super) struct ForEachKeyExpression<'a> {
 }
 
 struct ForEachUpdateEmitter<'a, 'ast, 'ctx> {
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
     allocator: &'a Allocator,
     context: &'ctx BuildContext,
 }
 
 impl<'a, 'ast, 'ctx> ForEachUpdateEmitter<'a, 'ast, 'ctx> {
     fn new(
-        ast: &'ast AstBuilder<'a>,
+        ast: &'ast DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         context: &'ctx BuildContext,
     ) -> Self {
@@ -726,14 +729,14 @@ impl<'a, 'ast, 'ctx> ForEachUpdateEmitter<'a, 'ast, 'ctx> {
 }
 
 struct LazyForEachCreateEmitter<'a, 'ast, 'ctx> {
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
     allocator: &'a Allocator,
     context: &'ctx BuildContext,
 }
 
 impl<'a, 'ast, 'ctx> LazyForEachCreateEmitter<'a, 'ast, 'ctx> {
     fn new(
-        ast: &'ast AstBuilder<'a>,
+        ast: &'ast DummyAstBuilder<'a>,
         allocator: &'a Allocator,
         context: &'ctx BuildContext,
     ) -> Self {
@@ -805,7 +808,7 @@ impl<'a> ItemBindingDeclarationEmitter<'a> {
         }
     }
 
-    fn statement<'b>(&self, ast: &AstBuilder<'b>, allocator: &'b Allocator) -> Statement<'b> {
+    fn statement<'b>(&self, ast: &DummyAstBuilder<'b>, allocator: &'b Allocator) -> Statement<'b> {
         let declarator = VariableDeclarator::new(
             SPAN,
             self.parameter.pattern.clone_in(allocator),
