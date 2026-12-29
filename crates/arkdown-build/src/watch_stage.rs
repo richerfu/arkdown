@@ -21,7 +21,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rustc_hash::FxHashSet;
 
-use arkdown_core::ArkdownConfig;
+use arkdown_core::{ArkdownConfig, ArktsLanguageVersion};
 use arkdown_path::ArtifactPathSerializer;
 use arkdown_session::BuildSession;
 use arkdown_watcher::{
@@ -55,6 +55,7 @@ pub(super) struct WatchStageInput {
     /// Build mode string (e.g. "debug", "release").
     pub(super) mode: String,
     pub(super) analyze: AnalyzeModeChoice,
+    pub(super) arkts_version: Option<ArktsLanguageVersion>,
     /// Optional module filter.
     pub(super) module_filter: Option<String>,
     /// Optional product filter.
@@ -66,6 +67,8 @@ pub(super) struct WatchStageInput {
     pub(super) build_target_name: Option<String>,
     pub(super) build_version: Option<String>,
     pub(super) coverage: bool,
+    pub(super) scope: Option<String>,
+    pub(super) ohos_test_coverage: Option<bool>,
     pub(super) ohos_debug_asan: bool,
     pub(super) ohos_enable_hwasan: bool,
     pub(super) ohos_enable_tsan: bool,
@@ -83,6 +86,10 @@ pub(super) struct WatchStageInput {
     pub(super) node_executable: Option<PathBuf>,
     pub(super) heap_reclaimer: Option<Arc<dyn crate::request::BuildHeapReclaimer>>,
     pub(super) sdk_plugin_host: Option<Arc<dyn arkdown_ets_checker::NativeOhSdkPluginHost>>,
+    pub(super) compile_plugin_host: Option<Arc<dyn crate::request::CompilePluginHost>>,
+    pub(super) coverage_path_filter: Option<String>,
+    pub(super) coverage_mode: Option<String>,
+    pub(super) unit_test_replace_page: Option<String>,
     pub(super) pack_compress_level: Option<u32>,
     pub(super) align_device_types: Vec<String>,
     pub(super) signing_policy: SigningPolicy,
@@ -144,6 +151,7 @@ impl WatchStageInput {
             target: args.target.clone(),
             mode: args.mode.clone(),
             analyze: args.analyze,
+            arkts_version: args.arkts_version,
             module_filter: args.module.clone(),
             product_filter: args.product.clone(),
             project_root,
@@ -151,6 +159,8 @@ impl WatchStageInput {
             build_target_name: args.build_target_name.clone(),
             build_version: args.build_version.clone(),
             coverage,
+            scope: args.scope.clone(),
+            ohos_test_coverage: args.ohos_test_coverage,
             ohos_debug_asan: args.ohos_debug_asan,
             ohos_enable_hwasan: args.ohos_enable_hwasan,
             ohos_enable_tsan: args.ohos_enable_tsan,
@@ -167,6 +177,10 @@ impl WatchStageInput {
             package_plugins,
             node_executable: args.node_executable.clone(),
             sdk_plugin_host: args.sdk_plugin_host.clone(),
+            compile_plugin_host: args.compile_plugin_host.clone(),
+            coverage_path_filter: args.coverage_path_filter.clone(),
+            coverage_mode: args.coverage_mode.clone(),
+            unit_test_replace_page: args.unit_test_replace_page.clone(),
             heap_reclaimer: args.heap_reclaimer.clone(),
             pack_compress_level: args.pack_compress_level,
             align_device_types: args.align_device_types.clone(),
@@ -201,7 +215,7 @@ impl WatchStage {
         let mut bundle_runtime = input.bundle_runtime;
         let mut semantic_runtime = input.semantic_runtime;
         let config_for_watch = input.config.clone();
-        let arkts_version = input.session.arkts_language_version;
+        let arkts_version = input.arkts_version;
         let session = input.session;
         let preview_mode = input.preview_mode;
         let check_entry = input.check_entry;
@@ -216,6 +230,8 @@ impl WatchStage {
         let build_target_name = input.build_target_name;
         let build_version = input.build_version;
         let coverage = input.coverage;
+        let scope = input.scope;
+        let ohos_test_coverage = input.ohos_test_coverage;
         let ohos_debug_asan = input.ohos_debug_asan;
         let ohos_enable_hwasan = input.ohos_enable_hwasan;
         let ohos_enable_tsan = input.ohos_enable_tsan;
@@ -232,6 +248,10 @@ impl WatchStage {
         let package_plugins = input.package_plugins;
         let node_executable = input.node_executable;
         let sdk_plugin_host = input.sdk_plugin_host;
+        let compile_plugin_host = input.compile_plugin_host;
+        let coverage_path_filter = input.coverage_path_filter;
+        let coverage_mode = input.coverage_mode;
+        let unit_test_replace_page = input.unit_test_replace_page;
         let heap_reclaimer = input.heap_reclaimer;
         let pack_compress_level = input.pack_compress_level;
         let align_device_types = input.align_device_types;
@@ -249,10 +269,17 @@ impl WatchStage {
         let hot_reload_mode = input.hot_reload_mode;
 
         let watch_plan = WatchSessionPlan::from_session(&session, preview_mode, hot_reload_mode);
+        let config_files: FxHashSet<PathBuf> = watch_plan
+            .input
+            .watch_files
+            .iter()
+            .map(|path| WatchPathNormalizer::normalize(path))
+            .collect();
         let mut graph_tracker = WatchGraphTracker::new(
             &bundle_runtime,
             &semantic_runtime,
             watch_plan.input.fingerprint_baseline.clone(),
+            config_files,
         );
         let watcher = SessionWatcher::new(watch_plan.input);
         let _stop_guard = WatchStopGuard::new(watcher.stop_handle());
@@ -339,7 +366,7 @@ impl WatchStage {
                     target: target.clone(),
                     mode: mode.clone(),
                     analyze,
-                    arkts_version: Some(arkts_version),
+                    arkts_version,
                     module: module_filter.clone(),
                     product: product_filter.clone(),
                     project: Some(project_root.clone()),
@@ -347,11 +374,11 @@ impl WatchStage {
                     build_version: build_version.clone(),
                     watch: false,
                     coverage,
-                    scope: None,
-                    ohos_test_coverage: None,
-                    coverage_path_filter: None,
-                    coverage_mode: None,
-                    unit_test_replace_page: None,
+                    scope: scope.clone(),
+                    ohos_test_coverage,
+                    coverage_path_filter: coverage_path_filter.clone(),
+                    coverage_mode: coverage_mode.clone(),
+                    unit_test_replace_page: unit_test_replace_page.clone(),
                     fast_build_app: false,
                     signing_policy,
                     ohos_debug_asan,
@@ -386,6 +413,7 @@ impl WatchStage {
                     parameter_file_override: parameter_file_override.clone(),
                     node_executable: node_executable.clone(),
                     sdk_plugin_host: sdk_plugin_host.clone(),
+                    compile_plugin_host: compile_plugin_host.clone(),
                     heap_reclaimer: heap_reclaimer.clone(),
                     hvigor_cache_dir: hvigor_cache_dir.clone(),
                 };
@@ -477,6 +505,7 @@ impl WatchSessionPlan {
 struct WatchGraphTracker {
     compile_graph: FxHashSet<PathBuf>,
     fingerprints: WatchFingerprintTracker,
+    config_files: FxHashSet<PathBuf>,
     last_rebuild_failed: bool,
 }
 
@@ -485,10 +514,12 @@ impl WatchGraphTracker {
         bundle_runtime: &BundleRuntime,
         semantic_runtime: &ProjectSemanticRuntime,
         fingerprint_baseline: HashMap<PathBuf, u64>,
+        config_files: FxHashSet<PathBuf>,
     ) -> Self {
         let mut tracker = Self {
             compile_graph: FxHashSet::default(),
             fingerprints: WatchFingerprintTracker::from_baseline(fingerprint_baseline),
+            config_files,
             last_rebuild_failed: false,
         };
         tracker.refresh_compile_graph(bundle_runtime, semantic_runtime);
@@ -500,8 +531,11 @@ impl WatchGraphTracker {
         events: &[WatchEvent],
         preview_mode: bool,
     ) -> WatchInvalidationBatch {
-        let mut batch =
-            WatchInvalidationBatch::from_watch_events_with_tracker(events, &mut self.fingerprints);
+        let mut batch = WatchInvalidationBatch::from_watch_events_with_tracker_and_config_files(
+            events,
+            &mut self.fingerprints,
+            &self.config_files,
+        );
         if preview_mode || self.compile_graph.is_empty() {
             return batch;
         }

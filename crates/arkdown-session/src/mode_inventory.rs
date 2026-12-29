@@ -293,6 +293,8 @@ mod tests {
             module_order: vec![],
             modules: Default::default(),
             root_package: None,
+            app_json_value: None,
+            multi_projects: None,
             dependency_graphs: Default::default(),
         }
     }

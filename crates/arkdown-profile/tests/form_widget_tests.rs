@@ -51,6 +51,7 @@ fn form_widget_abilities_come_from_the_immutable_project_snapshot() {
         module_type: OhosModuleType::Entry,
         package_path: None,
         package: None,
+        package_json_value: None,
         source_roots: Vec::new(),
         resource_roots: Vec::new(),
         related_entry_modules: None,
@@ -67,6 +68,8 @@ fn form_widget_abilities_come_from_the_immutable_project_snapshot() {
         module_order: vec!["entry".to_string(), "widgets".to_string()],
         modules: IndexMap::from([("entry".to_string(), Arc::new(module))]),
         root_package: None,
+        app_json_value: None,
+        multi_projects: None,
         dependency_graphs: IndexMap::new(),
     };
 

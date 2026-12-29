@@ -463,6 +463,7 @@ export interface CheckConfig {
   mode?: string
   isCrossplatform?: boolean
   ignoreCrossplatformCheck?: boolean
+  nodeExecutable?: string
 }
 
 /**

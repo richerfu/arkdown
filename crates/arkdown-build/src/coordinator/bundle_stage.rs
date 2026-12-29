@@ -689,7 +689,7 @@ impl BuildCoordinator {
             // es2abc input (`filesInfo.txt`) in addition to `widgets.abc`, but only
             // on the form widget module itself (`needSubmitArkTsWidget`).
             if matches!(module.module_type, OhosModuleType::Shared)
-                && Self::module_json5_has_form_extension_module(&module.src_path)
+                && Self::module_has_form_extension_module(session, module)
             {
                 for form_entry in &loader_json.form_entry_sources {
                     if !bundle_plan.input.entries.contains(form_entry) {

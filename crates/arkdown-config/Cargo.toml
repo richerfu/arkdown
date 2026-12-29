@@ -9,6 +9,10 @@ edition = "2021"
 rustc-hash = { workspace = true }
 arkdown-core = { workspace = true }
 arkdown-path = { workspace = true }
+oxc_allocator = { workspace = true }
+oxc_ast = { workspace = true }
+oxc_parser = { workspace = true }
+oxc_span = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 json5 = { workspace = true }
@@ -16,6 +20,12 @@ toml = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 fs-err = { workspace = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+sha2 = { workspace = true, features = ["asm", "asm-aarch64"] }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "linux")))'.dependencies]
+sha2 = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

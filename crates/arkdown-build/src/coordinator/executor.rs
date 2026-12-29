@@ -361,11 +361,23 @@ impl BuildCoordinator {
           );
                 }
             }
+            let module_context = session.module_context(&module.name).ok_or_else(|| {
+                anyhow::anyhow!("missing build session module context for {}", module.name)
+            })?;
+            let module_package_name = module_context
+                .module
+                .package
+                .as_ref()
+                .map(|pkg| pkg.name.clone())
+                .filter(|name| !name.is_empty());
             let processor = ProfileProcessor::new(module_config.clone())
                 .with_har_exclude_hsp_dependencies(
                     args.hvigor_properties.har_exclude_hsp_dependencies,
                 )
-                .with_compile_lib_entry_file(args.hvigor_properties.compile_lib_entry_file);
+                .with_compile_lib_entry_file(args.hvigor_properties.compile_lib_entry_file)
+                .with_app_json_value(session.project.app_json_value.clone())
+                .with_multi_projects(session.project.multi_projects)
+                .with_module_package_name(module_package_name);
             // Local unit-test builds (`--target test`) use the `.test` build root
             // (hvigor `setTestDefaultParameters` injects `buildRoot=.test`);
             // named targets (e.g. `ohosTest`) key intermediate paths by target.
@@ -375,12 +387,12 @@ impl BuildCoordinator {
                 &module_config.product.name,
                 &module_target_name,
             );
-            let module_context = session.module_context(&module.name).ok_or_else(|| {
-                anyhow::anyhow!("missing build session module context for {}", module.name)
-            })?;
             let skip_profile_writes = args.skip_profile;
-            let resource_modules =
-                ModuleSelectionPlanner::resource_modules_for_build(config.as_ref(), module);
+            let resource_modules = ModuleSelectionPlanner::resource_modules_for_build_with_session(
+                config.as_ref(),
+                Some(session.as_ref()),
+                module,
+            );
             if !skip_profile_writes {
                 DependencyMergeProfileStage::new(
                     config.as_ref(),
@@ -2252,18 +2264,23 @@ impl BuildCoordinator {
 
         // ── Watch mode ────────────────────────────────────────────────────
         if watch_mode {
+            let watch_args = self.watch_baseline_request.as_ref().unwrap_or(args);
+            let watch_plugins = self
+                .watch_baseline_plugins
+                .clone()
+                .unwrap_or_else(|| package_plugins.clone());
             WatchStage::run(WatchStageInput::from_build(WatchStageBuildInput {
                 bundle_runtime: bundle_runtime.map(std::mem::take).unwrap_or_default(),
                 semantic_runtime: semantic_runtime.map(std::mem::take).unwrap_or_default(),
                 config: config.clone(),
                 session: session.clone(),
-                args,
+                args: watch_args,
                 project_root: project_root.clone(),
                 abc_backend,
                 coverage: coverage_mode,
                 disable_abc_cache,
                 cache_file: cli_cache_file.clone(),
-                package_plugins: package_plugins.clone(),
+                package_plugins: watch_plugins,
                 preview_mode,
                 hot_reload_mode: false,
             }))

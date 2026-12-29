@@ -336,9 +336,14 @@ native checker、build semantic、SDK CommonJS callback 与 OXC 类型消费者�
 - 统一剩余 SDK stderr、插件异常和阶段错误为携带 stage/module/path/span/code
   的 typed diagnostics。
 
-当前权威 ets2bundle 源码没有定义 Hvigor task/system plugin 的公开 ABI；因此
-Arkdown 只承诺并实现源码可证的 arkts-compose compile-plugin/Rollup ABI。没有
-源码 owner 的 task registry、hook facade 或 `hvigorfile.ts` 近似执行层不得实现。
+基于 DevEco Studio 上游 `@ohos/hvigor` 与 `@ohos/hvigor-ohos-plugin` 源码，
+Arkdown 实现完整的两阶段配置期求值契约（`hvigorconfig.*`、根与子模块
+`hvigorfile.*`、`config.ohos.overrides`、`HvigorPlugin.apply`、配置期生命周期钩子、
+`OhosProjectContext`/`OhosModuleContext` 内存配置模型归并以及
+`moduleContext.loadCompilePlugin` 向 arkts-compose compile-plugin/Rollup ABI 的
+交接），并继续显式拒绝无原生阶段映射的自定义任务 DAG 与任务期钩子（如
+`node.registerTask`、`hvigor.taskGraphResolved`、`hvigor.buildFinished`、
+`hvigor.onWatchWorkerMessage` 与 `moduleContext.transformAbc`）。
 
 ## 6. 完成门槛
 

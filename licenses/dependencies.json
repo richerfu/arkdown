@@ -1,5 +1,5 @@
 {
-  "cargo_lock_sha256": "776a2c3a42c1935cd154d781167feaa9983f67165f3dec2f4d93edd0ebe7f726",
+  "cargo_lock_sha256": "af8cf251f897aaeaeff668a353f6580b9daf7269ddba169f07142db6ff85d037",
   "scope": "All non-workspace packages resolved by cargo metadata --locked, including build, development, optional and platform dependencies. This is a conservative inventory, not a claim that every package is linked into every native binary.",
   "packages": [
     {

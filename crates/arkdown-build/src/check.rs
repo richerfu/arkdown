@@ -6,8 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 
 use arkdown::plugins::ets_transform::{ArktsSourceChecker, ComponentMetadata};
-use arkdown_config::ArkdownConfigLoader;
-use arkdown_core::{ArkdownConfig, BuildMode, ModuleConfig, OutputTarget};
+use arkdown_core::{ArkdownConfig, ModuleConfig};
 use arkdown_ets_checker::NativeOhSdkPluginHost;
 use arkdown_path::ArtifactPathSerializer;
 use arkdown_profile::{ProfileDependencyContext, ProfileProcessor};
@@ -44,6 +43,8 @@ pub struct CheckRequest {
     /// Same-process JavaScript host for SDK CommonJS checker plugins.
     pub sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
     pub heap_reclaimer: Option<Arc<dyn crate::request::BuildHeapReclaimer>>,
+    /// Optional Node.js executable for dynamic Hvigor configuration evaluation.
+    pub node_executable: Option<PathBuf>,
 }
 
 impl Default for CheckRequest {
@@ -59,7 +60,21 @@ impl Default for CheckRequest {
             ignore_crossplatform_check: false,
             sdk_plugin_host: None,
             heap_reclaimer: None,
+            node_executable: None,
         }
+    }
+}
+
+impl CheckRequest {
+    pub fn resolved_node_executable(&self) -> PathBuf {
+        if let Some(executable) = self.node_executable.as_ref() {
+            return executable.clone();
+        }
+        if let Some(node_home) = std::env::var_os("NODE_HOME") {
+            return PathBuf::from(node_home)
+                .join(arkdown_path::HostPlatform::CURRENT.executable_name("node"));
+        }
+        PathBuf::from(arkdown_path::HostPlatform::CURRENT.executable_name("node"))
     }
 }
 
@@ -77,25 +92,21 @@ impl CheckApplication {
             self.args.project.clone().unwrap_or_else(|| {
                 std::env::current_dir().expect("failed to get current directory")
             });
-        let target = match self.args.target.as_str() {
-            "hap" => OutputTarget::Hap,
-            "hsp" => OutputTarget::Hsp,
-            "har" => OutputTarget::Har,
-            name => {
-                anyhow::bail!("unsupported check target '{name}'; expected 'hap', 'hsp', or 'har'")
-            }
-        };
-        let config = Arc::new(
-            ArkdownConfigLoader::new(
-                &project_root,
-                BuildMode::from_name(&self.args.mode),
-                target,
-                self.args.product.as_deref(),
-                None,
-            )
-            .load()
-            .map_err(|error| anyhow::anyhow!("config error: {error}"))?,
+        let eval_request =
+            crate::configuration_evaluator::ConfigurationEvaluationRequest::from_check_request(
+                project_root,
+                &self.args,
+            )?;
+        let evaluated_model = Arc::new(
+            crate::configuration_evaluator::ProjectConfigurationEvaluator::new(eval_request)
+                .evaluate_blocking()
+                .map_err(|error| anyhow::anyhow!("config error: {error}"))?,
         );
+        let hvigor_properties =
+            crate::configuration_evaluator::HvigorRuntimePropertyApplier::extract_runtime_properties(
+                &evaluated_model.explicit_properties,
+            );
+        let config = Arc::new(evaluated_model.config.clone());
         let modules =
             ModuleSelectionPlanner::select_modules(&config.modules, self.args.module.as_deref())?;
         // Checking follows the configured product language (default 1.1).
@@ -104,6 +115,7 @@ impl CheckApplication {
         let session = Arc::new(
             BuildSessionBuilder::new(config.clone())
                 .with_arkts_language_version(config.product.arkts_version)
+                .with_evaluated_project_model(Arc::clone(&evaluated_model))
                 .build()
                 .map_err(|error| anyhow::anyhow!("check session: {error}"))?,
         );
@@ -112,17 +124,20 @@ impl CheckApplication {
         let mut local_sources = LocalPackageSourceRootInventory::default();
         let mut targets = Vec::with_capacity(modules.len());
         for module in modules {
-            let target = match self.args.build_target_name.as_deref() {
-                Some(name) => {
+            let target = match (
+                self.args.build_target_name.as_deref(),
+                hvigor_properties.align_target.as_deref(),
+            ) {
+                (Some(name), None) => {
                     ModuleTargetSelection::requested_target(&config, &session, module, name)?
                 }
-                None => {
+                (requested, _) => {
                     ModuleTargetSelection::resolve_build(
                         &config,
                         &session.build_options,
                         module,
-                        None,
-                        &Default::default(),
+                        requested,
+                        &hvigor_properties,
                     )
                     .target
                 }
@@ -228,7 +243,17 @@ impl<'a> CheckModuleRunner<'a> {
                 .version_code
                 .unwrap_or(self.session.project.version_code),
         );
+        let module_package_name = self
+            .module_context
+            .module
+            .package
+            .as_ref()
+            .map(|pkg| pkg.name.clone())
+            .filter(|name| !name.is_empty());
         let (_, loader_json) = ProfileProcessor::new(Arc::clone(self.config))
+            .with_app_json_value(self.session.project.app_json_value.clone())
+            .with_multi_projects(self.session.project.multi_projects)
+            .with_module_package_name(module_package_name)
             .process_module_with_dependency_context_and_target(
                 self.module,
                 module_json,

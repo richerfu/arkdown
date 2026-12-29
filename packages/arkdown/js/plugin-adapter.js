@@ -32,8 +32,6 @@ const PLUGIN_HOOKS = Object.freeze([
   ...ESMODULE_DORMANT_HOOKS,
 ])
 
-// hvigor-arkts-compose/types.d.ts and arkts-pack.js::doWrapper compile hooks.
-// Explicit plugins use the wider Rolldown surface above.
 const COMPILE_PLUGIN_HOOKS = Object.freeze(
   'buildStart resolveId load transform shouldInvalidCache moduleParsed beforeBuildEnd buildEnd'.split(' '),
 )
@@ -103,7 +101,6 @@ function requireDefaultExport(value, file) {
   })
 }
 
-// Bound app ASTs/indexes for interleaved batches; keep declarations.
 const SDK_PLUGIN_AST_LRU_CAPACITY = 64
 
 class SdkPluginHost {
@@ -157,7 +154,6 @@ class SdkPluginHost {
   }
 
   encodeText(text) {
-    // Rust str via JSON has no lone surrogates: UTF-8 preserves UTF-16 spans.
     if (typeof text.source === 'string') text.source = Buffer.from(text.source)
   }
 
@@ -223,7 +219,6 @@ class SdkPluginHost {
     const locate = (node) => {
       if (node.pos > span.pos || node.end < span.end) return undefined
       let exact
-      // Prune by raw spans; scan only end-matching candidates.
       if (node.end === span.end) {
         const start = span.text === undefined || node.pos !== span.pos ? node.getStart(sf) : span.start
         if ((node.pos === span.pos || start === span.pos) && matches(node, start)) exact = node
@@ -249,11 +244,9 @@ class SdkPluginHost {
   }
 
   prepareNodes(requests) {
-    // Allocate the batch once; every slot is assigned below before callbacks run.
     // oxlint-disable-next-line unicorn/no-new-array
     const items = new Array(requests.length)
     const groups = new Map()
-    // Register even short-circuited callbacks.
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i],
         payload = req.args[0]
@@ -275,7 +268,6 @@ class SdkPluginHost {
         item.error = error
       }
     }
-    // Group node lookup; keep callbacks in wire order.
     for (const [ts, bySource] of groups)
       for (const entries of bySource.values()) {
         for (let j = 0; j < entries.length; j += 2) {
@@ -295,8 +287,6 @@ class SdkPluginHost {
 
   collectHeap({ reduceMemory = false } = {}) {
     if (typeof global.gc === 'function') {
-      // ets_checker.ts::serviceChecker collects after releasing compiler state.
-      // Node 18/20 interpret unknown options as minor GC; use full GC there.
       if (reduceMemory && Number.parseInt(process.versions.node, 10) >= 22) {
         global.gc({ type: 'major', execution: 'sync', flavor: 'last-resort' })
       } else global.gc()
@@ -341,7 +331,6 @@ class SdkPluginHost {
       const committedBefore = v8.getHeapStatistics().total_physical_size
       if (operation === 'releaseSession') this.sessions.delete(sessionId)
       else {
-        // tsrs sends text once; retain snapshots for reparsing.
         session.asts = new WeakMap()
         session.lru.clear()
         if (operation === 'releaseSources') session.snapshots = null
@@ -626,38 +615,33 @@ function createHookEventFactory(record, state, buildInstanceId, pluginName, hook
       pluginName: String(pluginName),
       hookName: String(hookName),
       eventName: String(eventName),
+      ...(parentEventId ? { parentEventId } : {}),
     }
-    if (parentEventId) base.parentEventId = parentEventId
     const emit = (operation, time, eventState, totalTime) => {
-      const value = {
-        ...base,
-        operation,
-      }
-      if (operation !== 'setTotalTime') {
-        value.timestampMs = Number(time ?? performance.timeOrigin + performance.now())
-      }
-      if (eventState !== undefined) value.state = String(eventState)
-      if (totalTime !== undefined) value.totalTimeMs = Number(totalTime)
-      record(value)
+      const v = { ...base, operation }
+      if (operation !== 'setTotalTime') v.timestampMs = Number(time ?? performance.timeOrigin + performance.now())
+      if (eventState !== undefined) v.state = String(eventState)
+      if (totalTime !== undefined) v.totalTimeMs = Number(totalTime)
+      record(v)
     }
-    const event = {
-      createEvent: (name) => createEvent(name),
-      createSubEvent: (name) => createEvent(name, eventId),
-      start(time) {
-        emit('start', time)
-        return event
+    const ev = {
+      createEvent: (n) => createEvent(n),
+      createSubEvent: (n) => createEvent(n, eventId),
+      start(t) {
+        emit('start', t)
+        return ev
       },
-      stop: (eventState, time) => emit('stop', time, eventState),
-      startAsyncEvent(time) {
-        emit('startAsyncEvent', time)
-        return event
+      stop: (s, t) => emit('stop', t, s),
+      startAsyncEvent(t) {
+        emit('startAsyncEvent', t)
+        return ev
       },
-      stopAsyncEvent: (eventState, time) => emit('stopAsyncEvent', time, eventState),
-      setTotalTime: (time) => emit('setTotalTime', undefined, undefined, time),
+      stopAsyncEvent: (s, t) => emit('stopAsyncEvent', t, s),
+      setTotalTime: (t) => emit('setTotalTime', undefined, undefined, t),
     }
-    return event
+    return ev
   }
-  return { createEvent: (name) => createEvent(name) }
+  return { createEvent: (n) => createEvent(n) }
 }
 
 function restoreProjectConfigCollections(projectConfig) {
@@ -675,16 +659,14 @@ function restoreProjectConfigCollections(projectConfig) {
 
 function hydrateHvigorShare(rawShare, binding) {
   const share = isObject(rawShare) ? rawShare : {}
-  const projectConfig = share.projectConfig && typeof share.projectConfig === 'object' ? share.projectConfig : {}
-  restoreProjectConfigCollections(projectConfig)
-  if (typeof projectConfig.watchMode === 'boolean') projectConfig.watchMode = String(projectConfig.watchMode)
-  const scope = hvigorShareScope(projectConfig)
+  const pc = isObject(share.projectConfig) ? share.projectConfig : {}
+  restoreProjectConfigCollections(pc)
+  if (typeof pc.watchMode === 'boolean') pc.watchMode = String(pc.watchMode)
+  const scope = hvigorShareScope(pc)
   let state = hvigorShareStateByScope.get(scope)
   if (!state) {
     state = {
-      ...Object.fromEntries(
-        [...HVIGOR_CACHE_FIELDS, 'hashOverrides', 'pendingModuleInfos'].map((key) => [key, new Map()]),
-      ),
+      ...Object.fromEntries([...HVIGOR_CACHE_FIELDS, 'hashOverrides', 'pendingModuleInfos'].map((k) => [k, new Map()])),
       errorFileIds: new Set(),
       arkProjectConfig: {},
       pendingBuildInstanceId: undefined,
@@ -694,28 +676,29 @@ function hydrateHvigorShare(rawShare, binding) {
     hvigorShareStateByScope.set(scope, state)
   }
   restoreHvigorCacheState(state, share.__arkdownPluginCacheSnapshot)
-  const buildInstanceId = share.__arkdownBuildInstanceId
-  if (state.pendingBuildInstanceId !== buildInstanceId) {
-    state.pendingBuildInstanceId = buildInstanceId
+  const bid = share.__arkdownBuildInstanceId
+  if (state.pendingBuildInstanceId !== bid) {
+    state.pendingBuildInstanceId = bid
     state.pendingModuleInfos = new Map()
   }
-  if (buildInstanceId != null) {
-    const existing = hvigorShareByBuildInstance.get(String(buildInstanceId))
+  if (bid != null) {
+    const existing = hvigorShareByBuildInstance.get(String(bid))
     if (existing) return existing
   }
-  const handle = share.__arkdownNativeShare
-  const shareMethod = (name, fallback) => {
-    if (typeof share[name] === 'function') return share[name].bind(share)
-    const nativeName = `hvigorShare${name[0].toUpperCase()}${name.slice(1)}`
-    return handle ? (...args) => binding[nativeName](handle, ...args) : fallback
-  }
-  const nativeGetHash = shareMethod('getHashByFilePath')
-  const nativeGetFileInfo = shareMethod('getCachedFileInfo')
-  const nativeGetSourceFiles = shareMethod('getSourceFiles', () => [])
-  const nativeImportResolver = shareMethod('importResolver', () => undefined)
-  const nativeRecordHookEvent = shareMethod('recordHookEvent', () => {})
-  const pathKey = (value) => path.resolve(String(value)).split(path.sep).join('/')
-  Object.defineProperty(share, 'projectConfig', { value: projectConfig, enumerable: true, configurable: true })
+  const h = share.__arkdownNativeShare
+  const fn = (name, fb) =>
+    typeof share[name] === 'function'
+      ? share[name].bind(share)
+      : h
+        ? (...a) => binding[`hvigorShare${name[0].toUpperCase()}${name.slice(1)}`](h, ...a)
+        : fb
+  const getHash = fn('getHashByFilePath')
+  const getFileInfo = fn('getCachedFileInfo')
+  const getSources = fn('getSourceFiles', () => [])
+  const importRes = fn('importResolver', () => undefined)
+  const recEvent = fn('recordHookEvent', () => {})
+  const pathKey = (v) => path.resolve(String(v)).split(path.sep).join('/')
+  Object.defineProperty(share, 'projectConfig', { value: pc, enumerable: true, configurable: true })
   Object.defineProperty(share, HVIGOR_SHARE_STATE, { value: state })
   Object.defineProperty(share, HVIGOR_MODULE_OPTIONS, { value: new Map(), configurable: true })
   Object.assign(share, {
@@ -723,35 +706,27 @@ function hydrateHvigorShare(rawShare, binding) {
     cache: state.cache,
     commonCache: state.commonCache,
     cacheStoreManager: createCacheStoreManager(state.cacheStores),
-    allFiles: new Set(nativeGetSourceFiles()),
-    getCachedFileInfo: nativeGetFileInfo,
-    getSourceFiles: nativeGetSourceFiles,
-    importResolver: nativeImportResolver,
-    getHashByFilePath(file) {
-      const key = pathKey(file)
-      return state.hashOverrides.get(key) ?? nativeGetHash?.(file) ?? ''
-    },
-    setHashValueByFilePath: (file, hash) => state.hashOverrides.set(pathKey(file), String(hash)),
-    getLogger: (prefix) => createHvigorLogger(String(prefix), state.errorFileIds),
-    getHvigorConsoleLogger: (prefix) => createHvigorLogger(String(prefix), state.errorFileIds),
-    getHookEventFactory(pluginName, hookName) {
-      if (projectConfig.perf !== 1 && projectConfig.perf !== 3) return undefined
-      return createHookEventFactory(nativeRecordHookEvent, state, buildInstanceId, pluginName, hookName)
-    },
-    throwArkTsCompilerError(value) {
-      const error = value instanceof Error ? value : new Error(pluginLogMessage(value))
-      error.code ||= 'ARKTS_COMPILER_ERROR'
-      throw error
+    allFiles: new Set(getSources()),
+    getCachedFileInfo: getFileInfo,
+    getSourceFiles: getSources,
+    importResolver: importRes,
+    getHashByFilePath: (f) => state.hashOverrides.get(pathKey(f)) ?? getHash?.(f) ?? '',
+    setHashValueByFilePath: (f, hash) => state.hashOverrides.set(pathKey(f), String(hash)),
+    getLogger: (p) => createHvigorLogger(String(p), state.errorFileIds),
+    getHvigorConsoleLogger: (p) => createHvigorLogger(String(p), state.errorFileIds),
+    getHookEventFactory: (pn, hn) =>
+      pc.perf !== 1 && pc.perf !== 3 ? undefined : createHookEventFactory(recEvent, state, bid, pn, hn),
+    throwArkTsCompilerError(v) {
+      const e = v instanceof Error ? v : new Error(pluginLogMessage(v))
+      e.code ||= 'ARKTS_COMPILER_ERROR'
+      throw e
     },
     recordErrorFileId(id) {
       if (id) state.errorFileIds.add(String(id))
     },
-    depInfo:
-      share.depInfo && typeof share.depInfo === 'object' ? share.depInfo : { enableIncre: false, changedDeps: [] },
+    depInfo: isObject(share.depInfo) ? share.depInfo : { enableIncre: false, changedDeps: [] },
   })
-  if (buildInstanceId != null) {
-    hvigorShareByBuildInstance.set(String(buildInstanceId), share)
-  }
+  if (bid != null) hvigorShareByBuildInstance.set(String(bid), share)
   return share
 }
 
@@ -813,7 +788,6 @@ function pluginContext(request, share, binding, cache, asyncTracker, pluginName,
     throw arkdownError('FILE_NAME_NOT_FOUND', `Unable to get file name for unknown reference ID "${referenceId}"`)
   }
   if (compilePlugin) {
-    // arkts-pack.js::getCompilePluginContext forwards only these five members.
     return { getFileName, getModuleIds, getModuleInfo, parse, share }
   }
   return {
@@ -971,8 +945,6 @@ function normalizePlugin(plugin, binding, options = {}) {
       }
       throw error
     }
-    // arkts-pack.js wrappers intentionally do not return buildStart,
-    // moduleParsed, or buildEnd results from Hvigor compile plugins.
     if (compilePlugin && ['buildStart', 'moduleParsed', 'buildEnd'].includes(hookName)) result = undefined
     const field = RESULT_FIELDS[hookName]
     if (!field) {
@@ -1151,6 +1123,41 @@ class PluginAdapter {
     this.loader = new PluginModuleLoader(binding)
   }
 
+  async loadCompilePlugins(entries, baseDir, config = {}) {
+    const out = []
+    for (const e of entries) {
+      const loaded = await this.loader.load(e.file, e.moduleRoot || baseDir)
+      if (!loaded) continue
+      const val = requireDefaultExport(loaded.exports, loaded.file)
+      const items = Array.isArray(val) ? val : [val]
+      emitPlanDiagnostics(this.binding.validateHvigorCompilePlugins(items, loaded.file))
+      const id =
+        typeof this.binding.pluginModuleCacheIdentity === 'function'
+          ? this.binding.pluginModuleCacheIdentity(loaded.file)
+          : path.resolve(loaded.file)
+      for (const p of items)
+        out.push(
+          normalizePlugin(p, this.binding, {
+            compilePlugin: true,
+            pluginFile: loaded.file,
+            pluginCacheIdentity: id,
+            moduleRoot: e.moduleRoot,
+            targetName: e.targetName || undefined,
+          }),
+        )
+    }
+    if (out.length > 0) {
+      const res = this.binding.planHvigorCompilePlugins(
+        { compileMode: 'esmodule', preview: Boolean(config.preview), target: config.target, mode: config.mode },
+        out,
+      )
+      emitPlanDiagnostics(res)
+      const keep = new Set(res.placements.map(({ pluginIndex }) => pluginIndex))
+      for (let i = out.length - 1; i >= 0; i -= 1) if (!keep.has(i)) out.splice(i, 1)
+    }
+    return out
+  }
+
   async prepare(config = {}, explicitPlugins) {
     if (!config || typeof config !== 'object' || Array.isArray(config)) {
       throw arkdownError('ARKDOWN_BUILD_CONFIG_INVALID', 'Build config must be an object')
@@ -1166,46 +1173,11 @@ class PluginAdapter {
     }
 
     const projectRoot = path.resolve(config.project || process.cwd())
-    const compilePlugins = []
+    const entries = []
     for (const key of ['hvigorPluginFile', 'compilePluginPath']) {
-      for (const candidate of asArray(config[key])) {
-        const loaded = await this.loader.load(candidate, projectRoot)
-        if (!loaded) continue
-        const value = requireDefaultExport(loaded.exports, loaded.file)
-        const items = Array.isArray(value) ? value : [value]
-        const validation = this.binding.validateHvigorCompilePlugins(items, loaded.file)
-        emitPlanDiagnostics(validation)
-        const pluginCacheIdentity =
-          typeof this.binding.pluginModuleCacheIdentity === 'function'
-            ? this.binding.pluginModuleCacheIdentity(loaded.file)
-            : path.resolve(loaded.file)
-        for (const plugin of items) {
-          compilePlugins.push(
-            normalizePlugin(plugin, this.binding, {
-              compilePlugin: true,
-              pluginFile: loaded.file,
-              pluginCacheIdentity,
-            }),
-          )
-        }
-      }
+      for (const file of asArray(config[key])) entries.push({ file })
     }
-    if (compilePlugins.length > 0) {
-      const response = this.binding.planHvigorCompilePlugins(
-        {
-          compileMode: 'esmodule',
-          preview: Boolean(config.preview),
-          target: config.target,
-          mode: config.mode,
-        },
-        compilePlugins,
-      )
-      emitPlanDiagnostics(response)
-      const retained = new Set(response.placements.map(({ pluginIndex }) => pluginIndex))
-      for (let index = compilePlugins.length - 1; index >= 0; index -= 1) {
-        if (!retained.has(index)) compilePlugins.splice(index, 1)
-      }
-    }
+    const compilePlugins = await this.loadCompilePlugins(entries, projectRoot, config)
 
     const nativeConfig = { ...config }
     delete nativeConfig.hvigorPluginFile
@@ -1222,11 +1194,18 @@ function createBuild(nativeBuild = nativeBinding.build, binding = nativeBinding)
   return async (config = {}, plugins) => {
     const logger = new BuildLogDispatcher(config)
     return BuildLogDispatcher.run(logger, async () => {
-      const prepared = await new PluginAdapter(binding).prepare(config, plugins)
+      const adapter = new PluginAdapter(binding)
+      const prepared = await adapter.prepare(config, plugins)
       delete prepared.config.onLog
       prepared.config.logLevel = logger.level
-      const result = await nativeBuild(prepared.config, prepared.plugins, createSdkPluginDispatch(), (log) =>
-        logger.emit(log),
+      const root = path.resolve(config.project || process.cwd())
+      const loadPlugins = (json) => adapter.loadCompilePlugins(JSON.parse(json), root, prepared.config)
+      const result = await nativeBuild(
+        prepared.config,
+        prepared.plugins,
+        createSdkPluginDispatch(),
+        (log) => logger.emit(log),
+        loadPlugins,
       )
       if (logger.error) throw logger.error
       return result
@@ -1235,7 +1214,7 @@ function createBuild(nativeBuild = nativeBinding.build, binding = nativeBinding)
 }
 
 function createCheck(nativeCheck = nativeBinding.check) {
-  return (config = {}) => nativeCheck(config, createSdkPluginDispatch())
+  return (config = {}) => nativeCheck({ ...config, nodeExecutable: process.execPath }, createSdkPluginDispatch())
 }
 
 module.exports = {

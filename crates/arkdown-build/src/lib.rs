@@ -18,6 +18,7 @@ mod clean_tests;
 pub mod code_resource;
 pub mod compile_context;
 mod compile_project_config;
+pub mod configuration_evaluator;
 pub mod coordinator;
 pub mod device_test;
 pub mod har_dedup;

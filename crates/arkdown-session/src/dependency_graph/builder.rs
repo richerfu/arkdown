@@ -40,6 +40,127 @@ pub(crate) struct DependencySnapshotInventory {
     source_inventory_paths: crate::source_store::SourceInventoryPaths,
 }
 
+#[derive(Deserialize)]
+struct DependencyProfileRaw {
+    #[serde(default)]
+    app: Option<DependencyProfileAppRaw>,
+    module: DependencyProfileModuleRaw,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyProfileModuleRaw {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(rename = "type", default)]
+    module_type: Option<String>,
+    #[serde(default)]
+    distro: Option<DependencyProfileDistroRaw>,
+    #[serde(default)]
+    abilities: Vec<DependencyProfileAbilityRaw>,
+    #[serde(default)]
+    extension_abilities: Vec<DependencyProfileAbilityRaw>,
+    #[serde(default, rename = "routerMap")]
+    router_map: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyProfileAbilityRaw {
+    #[serde(default)]
+    src_entry: String,
+    #[serde(default)]
+    skills: Vec<DependencyProfileSkillRaw>,
+    #[serde(rename = "type", alias = "extensionType", default)]
+    extension_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DependencyProfileSkillRaw {
+    #[serde(default)]
+    actions: Vec<String>,
+    #[serde(default)]
+    entities: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyProfileDistroRaw {
+    #[serde(default)]
+    module_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DependencyProfileAppRaw {
+    #[serde(default)]
+    bundle_name: Option<String>,
+    #[serde(default)]
+    bundle_type: Option<String>,
+    #[serde(default)]
+    version_code: Option<u64>,
+}
+
+impl DependencyProfileRaw {
+    fn into_snapshot(self) -> DependencyModuleProfileSnapshot {
+        let app = self.app;
+        let ability_src_entries = self
+            .module
+            .abilities
+            .iter()
+            .chain(self.module.extension_abilities.iter())
+            .filter(|ability| !ability.src_entry.is_empty())
+            .map(|ability| ability.src_entry.clone())
+            .collect();
+        let work_scheduler_src_entries = self
+            .module
+            .extension_abilities
+            .iter()
+            .filter(|ability| {
+                ability.extension_type.as_deref() == Some("workScheduler")
+                    && !ability.src_entry.is_empty()
+            })
+            .map(|ability| ability.src_entry.clone())
+            .collect();
+        let home_ability_src_entries = self
+            .module
+            .abilities
+            .iter()
+            .filter(|ability| {
+                !ability.src_entry.is_empty()
+                    && ability.skills.iter().any(|skill| {
+                        skill
+                            .entities
+                            .iter()
+                            .any(|entity| entity == "entity.system.home")
+                            && skill.actions.iter().any(|action| {
+                                matches!(
+                                    action.as_str(),
+                                    "action.system.home" | "ohos.want.action.home"
+                                )
+                            })
+                    })
+            })
+            .map(|ability| ability.src_entry.clone())
+            .collect();
+        DependencyModuleProfileSnapshot {
+            module_name: self.module.name,
+            module_type: self
+                .module
+                .module_type
+                .or_else(|| self.module.distro.and_then(|distro| distro.module_type))
+                .map(|module_type| OhosModuleType::from_type_str(&module_type)),
+            bundle_name: app.as_ref().and_then(|app| app.bundle_name.clone()),
+            bundle_type: app.as_ref().and_then(|app| app.bundle_type.clone()),
+            version_code: app.and_then(|app| app.version_code),
+            home_ability_src_entries,
+            ability_src_entries,
+            work_scheduler_src_entries,
+            router_map: self.module.router_map,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DependencyTraversalState {
     kind: DependencyEdgeKind,
@@ -92,6 +213,35 @@ impl DependencySnapshotInventory {
         package: Option<Arc<PackageSnapshot>>,
     ) {
         self.packages.insert(package_root.to_path_buf(), package);
+    }
+
+    pub(crate) fn insert_module_profile_value(
+        &mut self,
+        package_root: &Path,
+        module_json: &serde_json::Value,
+        app_json: Option<&serde_json::Value>,
+    ) {
+        let mut combined = serde_json::Map::new();
+        if let Some(module_obj) = module_json.get("module") {
+            combined.insert("module".to_string(), module_obj.clone());
+        } else {
+            return;
+        }
+        if let Some(app_obj) = app_json.and_then(|value| value.get("app")) {
+            combined.insert("app".to_string(), app_obj.clone());
+        } else if let Some(app_obj) = module_json.get("app") {
+            combined.insert("app".to_string(), app_obj.clone());
+        }
+        let parsed =
+            serde_json::from_value::<DependencyProfileRaw>(serde_json::Value::Object(combined))
+                .ok()
+                .map(DependencyProfileRaw::into_snapshot);
+        let canonical = self.canonical_root(package_root);
+        self.module_profiles
+            .insert(package_root.to_path_buf(), parsed.clone());
+        if canonical != package_root {
+            self.module_profiles.insert(canonical, parsed);
+        }
     }
 
     fn canonical_root(&mut self, root: &Path) -> PathBuf {
@@ -176,130 +326,13 @@ impl DependencySnapshotInventory {
             return profile.clone();
         }
 
-        #[derive(Deserialize)]
-        struct DependencyProfile {
-            #[serde(default)]
-            app: Option<DependencyProfileApp>,
-            module: DependencyProfileModule,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct DependencyProfileModule {
-            #[serde(default)]
-            name: Option<String>,
-            #[serde(rename = "type", default)]
-            module_type: Option<String>,
-            #[serde(default)]
-            distro: Option<DependencyProfileDistro>,
-            #[serde(default)]
-            abilities: Vec<DependencyProfileAbility>,
-            #[serde(default)]
-            extension_abilities: Vec<DependencyProfileAbility>,
-            #[serde(default, rename = "routerMap")]
-            router_map: Option<String>,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct DependencyProfileAbility {
-            #[serde(default)]
-            src_entry: String,
-            #[serde(default)]
-            skills: Vec<DependencyProfileSkill>,
-            #[serde(rename = "type", alias = "extensionType", default)]
-            extension_type: Option<String>,
-        }
-
-        #[derive(Deserialize)]
-        struct DependencyProfileSkill {
-            #[serde(default)]
-            actions: Vec<String>,
-            #[serde(default)]
-            entities: Vec<String>,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct DependencyProfileDistro {
-            #[serde(default)]
-            module_type: Option<String>,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct DependencyProfileApp {
-            #[serde(default)]
-            bundle_name: Option<String>,
-            #[serde(default)]
-            bundle_type: Option<String>,
-            #[serde(default)]
-            version_code: Option<u64>,
-        }
-
         let profile = ModulePathLayout::new(package_root)
             .dependency_profile_candidates()
             .into_iter()
             .filter_map(|path| std::fs::read_to_string(path).ok())
-            .filter_map(|content| json5::from_str::<DependencyProfile>(&content).ok())
+            .filter_map(|content| json5::from_str::<DependencyProfileRaw>(&content).ok())
             .next()
-            .map(|profile| {
-                let app = profile.app;
-                let ability_src_entries = profile
-                    .module
-                    .abilities
-                    .iter()
-                    .chain(profile.module.extension_abilities.iter())
-                    .filter(|ability| !ability.src_entry.is_empty())
-                    .map(|ability| ability.src_entry.clone())
-                    .collect();
-                let work_scheduler_src_entries = profile
-                    .module
-                    .extension_abilities
-                    .iter()
-                    .filter(|ability| {
-                        ability.extension_type.as_deref() == Some("workScheduler")
-                            && !ability.src_entry.is_empty()
-                    })
-                    .map(|ability| ability.src_entry.clone())
-                    .collect();
-                let home_ability_src_entries = profile
-                    .module
-                    .abilities
-                    .iter()
-                    .filter(|ability| {
-                        !ability.src_entry.is_empty()
-                            && ability.skills.iter().any(|skill| {
-                                skill
-                                    .entities
-                                    .iter()
-                                    .any(|entity| entity == "entity.system.home")
-                                    && skill.actions.iter().any(|action| {
-                                        matches!(
-                                            action.as_str(),
-                                            "action.system.home" | "ohos.want.action.home"
-                                        )
-                                    })
-                            })
-                    })
-                    .map(|ability| ability.src_entry.clone())
-                    .collect();
-                DependencyModuleProfileSnapshot {
-                    module_name: profile.module.name,
-                    module_type: profile
-                        .module
-                        .module_type
-                        .or_else(|| profile.module.distro.and_then(|distro| distro.module_type))
-                        .map(|module_type| OhosModuleType::from_type_str(&module_type)),
-                    bundle_name: app.as_ref().and_then(|app| app.bundle_name.clone()),
-                    bundle_type: app.as_ref().and_then(|app| app.bundle_type.clone()),
-                    version_code: app.and_then(|app| app.version_code),
-                    home_ability_src_entries,
-                    ability_src_entries,
-                    work_scheduler_src_entries,
-                    router_map: profile.module.router_map,
-                }
-            });
+            .map(DependencyProfileRaw::into_snapshot);
         self.module_profiles
             .insert(package_root.to_path_buf(), profile.clone());
         profile

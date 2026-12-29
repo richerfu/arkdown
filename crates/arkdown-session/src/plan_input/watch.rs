@@ -60,6 +60,17 @@ impl WatchPlanInput {
     /// Configuration files are recorded explicitly instead of recursively
     /// watching the project root and observing generated build output.
     pub fn from_project(project: &ProjectSnapshot, custom_config_path: Option<&Path>) -> Vec<Self> {
+        Self::from_project_with_scripts(project, custom_config_path, &[])
+    }
+
+    /// Build the complete watch inventory from startup-owned project snapshots
+    /// plus any evaluated Hvigor script dependencies (including transitive
+    /// local imports and `hvigorconfig.*`).
+    pub fn from_project_with_scripts(
+        project: &ProjectSnapshot,
+        custom_config_path: Option<&Path>,
+        script_files: &[PathBuf],
+    ) -> Vec<Self> {
         project
             .module_order
             .iter()
@@ -72,6 +83,9 @@ impl WatchPlanInput {
                 let mut config_files = Self::project_config_files(project);
                 if let Some(path) = custom_config_path {
                     config_files.push(path.to_path_buf());
+                }
+                for script_file in script_files {
+                    config_files.push(script_file.clone());
                 }
 
                 Self::push_file(&mut config_files, module.module_json_path.as_ref());
@@ -162,6 +176,9 @@ impl WatchPlanInput {
                 "hvigorfile.cjs",
                 "hvigorfile.mjs",
                 "hvigorconfig.ts",
+                "hvigorconfig.js",
+                "hvigorconfig.cjs",
+                "hvigorconfig.mjs",
             ],
         );
         let app_json = layout.app_scope_app_json5();

@@ -575,15 +575,20 @@ struct HspInterfaceHarManifest {
 
 impl HspInterfaceHarManifest {
     fn load(input: &HspInterfaceHarInput) -> Result<Self, PackError> {
-        if !input.oh_package_json.is_file() {
-            return Err(PackError::MissingInput(format!(
-                "HSP package manifest does not exist: {}",
-                input.oh_package_json.display()
-            )));
-        }
-        let content = fs_err::read_to_string(&input.oh_package_json)?;
-        let mut value: serde_json::Value = json5::from_str(&content)
-            .map_err(|error| PackError::MalformedPackInfo(error.to_string()))?;
+        let mut value: serde_json::Value =
+            if let Some(in_memory) = input.oh_package_json_value.as_ref() {
+                in_memory.clone()
+            } else {
+                if !input.oh_package_json.is_file() {
+                    return Err(PackError::MissingInput(format!(
+                        "HSP package manifest does not exist: {}",
+                        input.oh_package_json.display()
+                    )));
+                }
+                let content = fs_err::read_to_string(&input.oh_package_json)?;
+                json5::from_str(&content)
+                    .map_err(|error| PackError::MalformedPackInfo(error.to_string()))?
+            };
         let package = value.as_object_mut().ok_or_else(|| {
             PackError::MalformedPackInfo(format!(
                 "{} must contain a JSON object",
@@ -1034,15 +1039,20 @@ struct ProcessedHarManifest {
 
 impl ProcessedHarManifest {
     fn load(input: &HarPackInput, variant: &HarVariantInput) -> Result<Self, PackError> {
-        if !input.oh_package_json.is_file() {
-            return Err(PackError::MissingInput(format!(
-                "HAR manifest does not exist: {}",
-                input.oh_package_json.display()
-            )));
-        }
-        let content = fs_err::read_to_string(&input.oh_package_json)?;
-        let mut value: serde_json::Value = json5::from_str(&content)
-            .map_err(|error| PackError::MalformedPackInfo(error.to_string()))?;
+        let mut value: serde_json::Value =
+            if let Some(in_memory) = input.oh_package_json_value.as_ref() {
+                in_memory.clone()
+            } else {
+                if !input.oh_package_json.is_file() {
+                    return Err(PackError::MissingInput(format!(
+                        "HAR manifest does not exist: {}",
+                        input.oh_package_json.display()
+                    )));
+                }
+                let content = fs_err::read_to_string(&input.oh_package_json)?;
+                json5::from_str(&content)
+                    .map_err(|error| PackError::MalformedPackInfo(error.to_string()))?
+            };
         let package = value.as_object_mut().ok_or_else(|| {
             PackError::MalformedPackInfo(format!(
                 "{} must contain a JSON object",

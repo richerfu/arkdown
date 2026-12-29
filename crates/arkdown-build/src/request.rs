@@ -1,11 +1,23 @@
 //! Typed build requests accepted from the JavaScript/N-API boundary.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 use anyhow::Result;
+use arkdown::plugins::factory::PackagePlugin;
+pub use arkdown_config::EvaluatedCompilePlugin;
 use arkdown_core::ArktsLanguageVersion;
 use arkdown_ets_checker::{NativeOhSdkPluginHost, SkipLinter};
 use arkdown_watcher::WatchInvalidationBatch;
+
+/// Host bridge for loading module-level compile plugins discovered during
+/// Hvigor configuration evaluation (`moduleContext.loadCompilePlugin` or
+/// `arkOptions.compilePluginFile`).
+pub trait CompilePluginHost: std::fmt::Debug + Send + Sync {
+    fn load_compile_plugins<'a>(
+        &'a self,
+        plugins: &'a [EvaluatedCompilePlugin],
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<PackagePlugin>>> + Send + 'a>>;
+}
 
 /// Allocation owners may reclaim unused pages after a build stage releases its data.
 /// This service never changes live build state and must not wait for Tokio workers.
@@ -29,6 +41,8 @@ pub enum BuildHeapBoundary {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HvigorRuntimeProperties {
     pub daemon: bool,
+    #[serde(default)]
+    pub enable_sign_task: Option<bool>,
     pub align_target: Option<String>,
     pub source_map_dir: Option<PathBuf>,
     pub har_exclude_hsp_dependencies: bool,
@@ -442,6 +456,10 @@ pub struct BuildRequest {
     /// Same-process JavaScript host for source-owned SDK CommonJS checkers.
     /// Rust and tsrs retain all build and type-check orchestration.
     pub sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
+
+    /// Same-process JavaScript host for loading compile plugins registered via
+    /// `moduleContext.loadCompilePlugin` or `arkOptions.compilePluginFile`.
+    pub compile_plugin_host: Option<Arc<dyn CompilePluginHost>>,
 
     /// Allocator-owned page reclamation at typed build lifecycle boundaries.
     pub heap_reclaimer: Option<Arc<dyn BuildHeapReclaimer>>,

@@ -1378,3 +1378,35 @@ test('invalid logging configuration fails before dispatch and callback exception
   await build({ logLevel: 'silent', onLog: (event) => logs.push(event) })
   assert.deepEqual(logs, [])
 })
+
+test('createBuild passes a compile plugin loader that scopes dynamically discovered plugins to modules', async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arkdown-dynamic-compile-plugin-'))
+  const entryDir = path.join(root, 'entry')
+  fs.mkdirSync(entryDir, { recursive: true })
+  const pluginFile = path.join(entryDir, 'compile-plugin.ts')
+  fs.writeFileSync(pluginFile, 'export default { name: "dynamic-entry", transform(c) { return c } }\n')
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  let receivedLoader
+  const build = createBuild(async (_config, _plugins, _sdk, _onLog, compilePluginLoader) => {
+    receivedLoader = compilePluginLoader
+    const loaded = await compilePluginLoader(
+      JSON.stringify([
+        {
+          file: pluginFile,
+          moduleName: 'entry',
+          moduleRoot: entryDir,
+          targetName: 'phone',
+        },
+      ]),
+    )
+    assert.equal(loaded.length, 1)
+    assert.equal(loaded[0].__arkdownHvigorCompilePlugin, true)
+    assert.equal(loaded[0].__arkdownModuleRoot, path.resolve(entryDir))
+    assert.equal(loaded[0].__arkdownTargetName, 'phone')
+    return { artifacts: [], elapsedMs: 1 }
+  }, fakeBinding())
+
+  await build({ project: root, target: 'hap', mode: 'debug' })
+  assert.equal(typeof receivedLoader, 'function')
+})

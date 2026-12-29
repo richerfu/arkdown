@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arkdown_config::ArkdownCustomConfig;
+use arkdown_config::{ArkdownCustomConfig, EvaluatedProjectModel};
 use arkdown_core::{ArkdownConfig, ArktsLanguageVersion};
 use arkdown_path::{lexical_normalize, ArtifactPathSerializer};
 use rayon::prelude::*;
@@ -125,6 +125,7 @@ pub struct InputFingerprintRequest<'a> {
     pub custom_config: &'a ArkdownCustomConfig,
     pub arkts_language_version: ArktsLanguageVersion,
     pub source_store: &'a SourceStore,
+    pub evaluated_model: Option<&'a EvaluatedProjectModel>,
 }
 
 impl InputFingerprintSet {
@@ -137,16 +138,19 @@ impl InputFingerprintSet {
             custom_config,
             arkts_language_version,
             source_store,
+            evaluated_model,
         } = request;
-        let project_inputs = ProjectFingerprintInventory::new(project, source_store).build()?;
+        let project_inputs =
+            ProjectFingerprintInventory::new(project, source_store, evaluated_model).build()?;
         Ok(Self {
             config: Self::compute_config_hash(
                 config,
                 project,
                 custom_config.source_path(),
                 arkts_language_version,
+                evaluated_model,
             )?,
-            package_graph: Self::compute_package_hash(project)?,
+            package_graph: Self::compute_package_hash(project, evaluated_model)?,
             profiles: profiles.fingerprint(),
             resources: project_inputs.resources,
             sources: project_inputs.sources,
@@ -166,6 +170,7 @@ impl InputFingerprintSet {
         project: &ProjectSnapshot,
         custom_config_path: Option<&Path>,
         arkts_language_version: ArktsLanguageVersion,
+        evaluated_model: Option<&EvaluatedProjectModel>,
     ) -> Result<Fingerprint, FingerprintError> {
         let mut builder = FingerprintBuilder::new("config", &project.root);
         builder.add_value(
@@ -177,26 +182,144 @@ impl InputFingerprintSet {
             source,
         })?;
         builder.add_value("normalized_config", &encoded);
-        builder.add_file_if_present(&project.root.join("build-profile.json5"))?;
         if let Some(path) = custom_config_path {
             builder.add_file(path)?;
         }
-        builder
-            .add_file_if_present(&ProjectPathLayout::new(&project.root).app_scope_app_json5())?;
-        for module in project.modules.values() {
-            if let Some(path) = &module.module_json_path {
-                builder.add_file(path)?;
+        if let Some(model) = evaluated_model {
+            let encoded_bp =
+                serde_json::to_vec(&model.project_build_profile).map_err(|source| {
+                    FingerprintError::Serialize {
+                        name: "EvaluatedProjectModel.project_build_profile",
+                        source,
+                    }
+                })?;
+            builder.add_value("evaluated_project_build_profile", &encoded_bp);
+            let encoded_app = serde_json::to_vec(&model.app_json).map_err(|source| {
+                FingerprintError::Serialize {
+                    name: "EvaluatedProjectModel.app_json",
+                    source,
+                }
+            })?;
+            builder.add_value("evaluated_app_json", &encoded_app);
+            let encoded_overrides =
+                serde_json::to_vec(&model.project_overrides).map_err(|source| {
+                    FingerprintError::Serialize {
+                        name: "EvaluatedProjectModel.project_overrides",
+                        source,
+                    }
+                })?;
+            builder.add_value("evaluated_project_overrides", &encoded_overrides);
+            let encoded_properties = serde_json::to_vec(&model.properties).map_err(|source| {
+                FingerprintError::Serialize {
+                    name: "EvaluatedProjectModel.properties",
+                    source,
+                }
+            })?;
+            builder.add_value("evaluated_properties", &encoded_properties);
+
+            let mut sorted_modules: Vec<_> = model.modules.iter().collect();
+            sorted_modules.sort_by(|a, b| a.name.cmp(&b.name));
+            for module in sorted_modules {
+                builder.add_value("evaluated_module_name", module.name.as_bytes());
+                let module_state = serde_json::json!({
+                    "buildProfile": module.build_profile,
+                    "moduleJson": module.module_json,
+                    "ohosTestModuleJson": module.ohos_test_module_json,
+                    "syscap": module.syscap,
+                    "buildOptionOverride": module.build_option_override,
+                });
+                let encoded_mod = serde_json::to_vec(&module_state).map_err(|source| {
+                    FingerprintError::Serialize {
+                        name: "EvaluatedModuleProfile",
+                        source,
+                    }
+                })?;
+                builder.add_value("evaluated_module_state", &encoded_mod);
             }
-            builder.add_file_if_present(&module.root.join("build-profile.json5"))?;
+
+            // `script_files` is a BTreeSet<PathBuf> (deterministically sorted).
+            // Consume pre-computed byte fingerprints from `EvaluatedProjectModel`
+            // so session fingerprinting performs zero second disk reads.
+            for script_file in &model.script_files {
+                let normalized = lexical_normalize(script_file);
+                if let Some(hash) = model
+                    .script_fingerprints
+                    .get(&normalized)
+                    .or_else(|| model.script_fingerprints.get(script_file))
+                {
+                    builder.add_file_fingerprint(&normalized, &Fingerprint(*hash));
+                } else {
+                    builder.add_file_if_present(&normalized)?;
+                }
+            }
+
+            // `env_reads` is a BTreeMap<String, Option<String>> (deterministically sorted).
+            let env_entries: Vec<(&str, Option<&str>)> = model
+                .env_reads
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_deref()))
+                .collect();
+            let encoded_env =
+                serde_json::to_vec(&env_entries).map_err(|source| FingerprintError::Serialize {
+                    name: "EvaluatedProjectModel.env_reads",
+                    source,
+                })?;
+            builder.add_value("evaluated_env_reads", &encoded_env);
+        } else {
+            builder.add_file_if_present(&project.root.join("build-profile.json5"))?;
+            builder.add_file_if_present(
+                &ProjectPathLayout::new(&project.root).app_scope_app_json5(),
+            )?;
+            for module in project.modules.values() {
+                if let Some(path) = &module.module_json_path {
+                    builder.add_file(path)?;
+                }
+                builder.add_file_if_present(&module.root.join("build-profile.json5"))?;
+            }
         }
         Ok(builder.finish())
     }
 
-    fn compute_package_hash(project: &ProjectSnapshot) -> Result<Fingerprint, FingerprintError> {
+    fn compute_package_hash(
+        project: &ProjectSnapshot,
+        evaluated_model: Option<&EvaluatedProjectModel>,
+    ) -> Result<Fingerprint, FingerprintError> {
         let mut builder = FingerprintBuilder::new("package_graph", &project.root);
+        let mut covered_paths: BTreeSet<PathBuf> = BTreeSet::new();
+        if let Some(model) = evaluated_model {
+            if let Some(root_pkg) = model.root_package_json.as_ref() {
+                let encoded =
+                    serde_json::to_vec(root_pkg).map_err(|source| FingerprintError::Serialize {
+                        name: "EvaluatedProjectModel.root_package_json",
+                        source,
+                    })?;
+                builder.add_value("evaluated_root_package_json", &encoded);
+                if let Some(path) = model.root_package_path.as_ref() {
+                    covered_paths.insert(lexical_normalize(path));
+                }
+            }
+            let mut sorted_modules: Vec<_> = model.modules.iter().collect();
+            sorted_modules.sort_by(|a, b| a.name.cmp(&b.name));
+            for module in sorted_modules {
+                if let Some(pkg) = module.package_json.as_ref() {
+                    builder.add_value("evaluated_module_pkg_name", module.name.as_bytes());
+                    let encoded =
+                        serde_json::to_vec(pkg).map_err(|source| FingerprintError::Serialize {
+                            name: "EvaluatedModuleProfile.package_json",
+                            source,
+                        })?;
+                    builder.add_value("evaluated_module_package_json", &encoded);
+                    if let Some(path) = module.package_path.as_ref() {
+                        covered_paths.insert(lexical_normalize(path));
+                    }
+                }
+            }
+        }
         let mut path_inventory = FingerprintPathInventory::default();
         for path in path_inventory.named_files_under(&project.root, "oh-package.json5")? {
-            builder.add_file(&path)?;
+            if !covered_paths.contains(&lexical_normalize(&path)) {
+                builder.add_file(&path)?;
+            }
         }
         Ok(builder.finish())
     }
@@ -331,14 +454,20 @@ struct ModuleInputPaths {
 struct ProjectFingerprintInventory<'a> {
     project: &'a ProjectSnapshot,
     source_store: &'a SourceStore,
+    evaluated_model: Option<&'a EvaluatedProjectModel>,
     paths: FingerprintPathInventory,
 }
 
 impl<'a> ProjectFingerprintInventory<'a> {
-    fn new(project: &'a ProjectSnapshot, source_store: &'a SourceStore) -> Self {
+    fn new(
+        project: &'a ProjectSnapshot,
+        source_store: &'a SourceStore,
+        evaluated_model: Option<&'a EvaluatedProjectModel>,
+    ) -> Self {
         Self {
             project,
             source_store,
+            evaluated_model,
             paths: FingerprintPathInventory::default(),
         }
     }
@@ -360,7 +489,13 @@ impl<'a> ProjectFingerprintInventory<'a> {
             })
             .cloned()
             .collect::<BTreeSet<_>>();
-        let content = ProjectContentFingerprints::read(all_paths, self.source_store)?;
+        let evaluated_manifest_fingerprints =
+            Self::build_evaluated_manifest_fingerprints(self.evaluated_model)?;
+        let content = ProjectContentFingerprints::read(
+            all_paths,
+            self.source_store,
+            &evaluated_manifest_fingerprints,
+        )?;
 
         let mut global_sources = FingerprintBuilder::new("sources", &self.project.root);
         let mut global_resources = FingerprintBuilder::new("resources", &self.project.root);
@@ -474,6 +609,61 @@ impl<'a> ProjectFingerprintInventory<'a> {
             .add_resource_roots(&mut paths.resources, &[app_scope_resources])?;
         Ok(paths)
     }
+
+    fn build_evaluated_manifest_fingerprints(
+        evaluated_model: Option<&EvaluatedProjectModel>,
+    ) -> Result<FxHashMap<PathBuf, Fingerprint>, FingerprintError> {
+        let mut map = FxHashMap::default();
+        let Some(model) = evaluated_model else {
+            return Ok(map);
+        };
+        let hash_json = |name: &'static str, value: &serde_json::Value| {
+            serde_json::to_vec(value)
+                .map(|bytes| Fingerprint::of_bytes(&bytes))
+                .map_err(|source| FingerprintError::Serialize { name, source })
+        };
+        let root = &model.config.project_root;
+        map.insert(
+            lexical_normalize(&root.join("build-profile.json5")),
+            hash_json("project_build_profile", &model.project_build_profile)?,
+        );
+        map.insert(
+            lexical_normalize(&ProjectPathLayout::new(root).app_scope_app_json5()),
+            hash_json("app_json", &model.app_json)?,
+        );
+        if let (Some(path), Some(value)) = (
+            model.root_package_path.as_ref(),
+            model.root_package_json.as_ref(),
+        ) {
+            map.insert(
+                lexical_normalize(path),
+                hash_json("root_package_json", value)?,
+            );
+        }
+        for module in &model.modules {
+            if let Some(value) = module.build_profile.as_ref() {
+                map.insert(
+                    lexical_normalize(&module.build_profile_path),
+                    hash_json("module_build_profile", value)?,
+                );
+            }
+            if let (Some(path), Some(value)) = (
+                module.module_json_path.as_ref(),
+                module.module_json.as_ref(),
+            ) {
+                map.insert(lexical_normalize(path), hash_json("module_json", value)?);
+            }
+            if let (Some(path), Some(value)) =
+                (module.package_path.as_ref(), module.package_json.as_ref())
+            {
+                map.insert(
+                    lexical_normalize(path),
+                    hash_json("module_package_json", value)?,
+                );
+            }
+        }
+        Ok(map)
+    }
 }
 
 /// Sorted filesystem path snapshots reused by every module fingerprint.
@@ -563,12 +753,19 @@ struct ProjectContentFingerprints {
 }
 
 impl ProjectContentFingerprints {
-    fn read(paths: BTreeSet<PathBuf>, sources: &SourceStore) -> Result<Self, FingerprintError> {
+    fn read(
+        paths: BTreeSet<PathBuf>,
+        sources: &SourceStore,
+        in_memory_manifests: &FxHashMap<PathBuf, Fingerprint>,
+    ) -> Result<Self, FingerprintError> {
         let paths = paths.into_iter().collect::<Vec<_>>();
         let results = paths
             .par_iter()
             .map(|path| {
-                let fingerprint = if let Some(file) = sources.source_by_path(path) {
+                let normalized = lexical_normalize(path);
+                let fingerprint = if let Some(fp) = in_memory_manifests.get(&normalized) {
+                    Ok(fp.clone())
+                } else if let Some(file) = sources.source_by_path(path) {
                     file.cached_content()
                         .map(|content| match content {
                             SourceContent::Text(text) => Fingerprint::of_bytes(text.as_bytes()),

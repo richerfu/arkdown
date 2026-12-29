@@ -28,13 +28,20 @@ use crate::form_profile::{FormProfileProcessor, ModuleFormProfileInput};
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct LoaderCompilationPolicy {
     compile_lib_entry_file: Option<bool>,
+    form_widget_override: Option<bool>,
 }
 
 impl LoaderCompilationPolicy {
     pub(crate) fn from_hvigor_property(compile_lib_entry_file: Option<bool>) -> Self {
         Self {
             compile_lib_entry_file,
+            form_widget_override: None,
         }
+    }
+
+    pub(crate) fn with_form_widget_override(mut self, is_form_widget: Option<bool>) -> Self {
+        self.form_widget_override = is_form_widget;
+        self
     }
 
     fn is_full_compilation_enabled(self, is_form_widget_module: bool) -> bool {

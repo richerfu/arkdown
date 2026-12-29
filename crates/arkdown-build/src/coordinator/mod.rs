@@ -254,11 +254,20 @@ impl<'a> DependencyMergeProfileStage<'a> {
                     .version_code
                     .unwrap_or(self.session.project.version_code),
             );
+            let module_package_name = module_context
+                .module
+                .package
+                .as_ref()
+                .map(|pkg| pkg.name.clone())
+                .filter(|name| !name.is_empty());
             let processor = ProfileProcessor::new(Arc::clone(&resolved.config))
                 .with_har_exclude_hsp_dependencies(
                     self.args.hvigor_properties.har_exclude_hsp_dependencies,
                 )
-                .with_compile_lib_entry_file(self.args.hvigor_properties.compile_lib_entry_file);
+                .with_compile_lib_entry_file(self.args.hvigor_properties.compile_lib_entry_file)
+                .with_app_json_value(self.session.project.app_json_value.clone())
+                .with_multi_projects(self.session.project.multi_projects)
+                .with_module_package_name(module_package_name);
             let (manifest, _) = processor
                 .process_module_with_dependency_context_and_target(
                     module,
@@ -1671,6 +1680,8 @@ pub struct BuildCoordinator {
     config: Arc<ArkdownConfig>,
     args: BuildRequest,
     package_plugins: Vec<PackagePlugin>,
+    watch_baseline_request: Option<BuildRequest>,
+    watch_baseline_plugins: Option<Vec<PackagePlugin>>,
     owns_task_cycle: bool,
 }
 

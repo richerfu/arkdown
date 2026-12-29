@@ -68,10 +68,20 @@ impl BuildSigningPlan {
                 policy,
                 signing_config: None,
             }),
-            SigningPolicy::Auto if !installer => Ok(Self {
-                policy,
-                signing_config: config.product.signing_config.clone(),
-            }),
+            SigningPolicy::Auto if !installer => {
+                // `enableSignTask = false` disables automatic HAP/HSP/APP signing
+                // without changing the caller's SigningPolicy to Skip, so HAR
+                // signing (`ohos.sign.har`) remains governed independently by
+                // `PackageSignHarPlan`.
+                let disabled_by_property = request.target != "har"
+                    && request.hvigor_properties.enable_sign_task == Some(false);
+                Ok(Self {
+                    policy,
+                    signing_config: (!disabled_by_property)
+                        .then(|| config.product.signing_config.clone())
+                        .flatten(),
+                })
+            }
             SigningPolicy::Auto | SigningPolicy::Require => {
                 Self::validate_required_target(request, config)?;
                 let Some(signing_config) = config.product.signing_config.as_ref() else {

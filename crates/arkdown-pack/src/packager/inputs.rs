@@ -153,6 +153,10 @@ pub struct HarPackInput {
     pub resource_str_dir: Option<PathBuf>,
     /// Path to `oh-package.json5`.
     pub oh_package_json: PathBuf,
+    /// Optional evaluated in-memory `oh-package.json5` / `package.json` value
+    /// captured during startup configuration evaluation. When present, HAR
+    /// packaging consumes this value directly instead of re-reading disk.
+    pub oh_package_json_value: Option<serde_json::Value>,
     /// Destination archive path.
     pub output_path: PathBuf,
     /// Directory containing declaration stubs (`index.d.ts`, `index.d.ets`).
@@ -279,6 +283,9 @@ pub struct HspInterfaceHarInput {
     pub module_root: PathBuf,
     pub target_name: String,
     pub oh_package_json: PathBuf,
+    /// Optional evaluated in-memory `oh-package.json5` value captured during
+    /// startup configuration evaluation.
+    pub oh_package_json_value: Option<serde_json::Value>,
     pub processed_module_json: PathBuf,
     pub declarations_dir: PathBuf,
     pub resource_table_path: Option<PathBuf>,

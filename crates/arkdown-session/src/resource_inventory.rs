@@ -299,6 +299,7 @@ mod tests {
             module_type: crate::module::snapshot::OhosModuleType::Entry,
             package_path: None,
             package: None,
+            package_json_value: None,
             source_roots: vec![],
             resource_roots: vec![],
             related_entry_modules: None,

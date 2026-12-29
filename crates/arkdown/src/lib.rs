@@ -22,6 +22,7 @@ mod chunk_module_request;
 pub mod compile_entry;
 pub mod diagnostics;
 pub mod hvigor_json;
+pub mod hvigor_script;
 pub mod manual_chunks;
 #[cfg(feature = "memory-diagnostics")]
 pub mod memory_diagnostics;
@@ -74,6 +75,9 @@ pub use plugin_module::{PluginModuleCompileError, PluginModuleCompiler};
 
 // hvigor_json — Rust/OXC implementation of hvigor's public JSON5 reader
 pub use hvigor_json::{HvigorJsonParseError, HvigorJsonParser};
+
+// hvigor_script — Rolldown bundler for Hvigor configuration scripts
+pub use hvigor_script::{BundledHvigorScript, HvigorScriptBundleError, HvigorScriptBundler};
 
 // plugin_ast — OXC-owned ESTree bridge for JavaScript compile plugins
 pub use plugin_ast::{

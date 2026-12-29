@@ -127,16 +127,16 @@ impl RawAppJson5 {
     }
 }
 
-struct HvigorBundleName<'a> {
+pub(crate) struct HvigorBundleName<'a> {
     value: &'a str,
 }
 
 impl<'a> HvigorBundleName<'a> {
-    fn new(value: &'a str) -> Self {
+    pub(crate) fn new(value: &'a str) -> Self {
         Self { value }
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let mut segments = self.value.split('.');
         let Some(first) = segments.next() else {
             return false;
@@ -309,7 +309,7 @@ pub struct RawBuildMode {
     pub build_option: Option<RawBuildOption>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawSigningMaterial {
     /// Current `MaterialBuildOpt` spelling in the Hvigor OHOS plugin.
@@ -1278,6 +1278,7 @@ struct ModuleBuildProfileSnapshot {
     root: PathBuf,
     path: PathBuf,
     profile: Option<BuildProfileValue>,
+    build_option_override: Option<serde_json::Value>,
 }
 
 /// Lossless in-memory module profile supplied by an owning Rust caller.
@@ -1327,6 +1328,7 @@ impl BuildOptionProfileInventory {
                     root: module.src_path.clone(),
                     path,
                     profile,
+                    build_option_override: None,
                 },
             );
         }
@@ -1378,6 +1380,7 @@ impl BuildOptionProfileInventory {
                         root: module.root.clone(),
                         path: module.root.join("build-profile.json5"),
                         profile: Some(BuildProfileValue::from_value(module.profile.clone())),
+                        build_option_override: None,
                     },
                 )
             })
@@ -1389,6 +1392,42 @@ impl BuildOptionProfileInventory {
             raw_project,
             modules,
             build_profile_fields_override: serde_json::Map::new(),
+        })
+    }
+
+    /// Construct an inventory directly from an [`crate::EvaluatedProjectModel`]
+    /// with zero disk reads, preserving module `config.ohos.overrides.buildOption`
+    /// overlays above target build options and below `arkdown.config.toml`
+    /// `build-profile` fields.
+    pub fn from_evaluated_model(
+        model: &crate::EvaluatedProjectModel,
+        custom_config: &crate::ArkdownCustomConfig,
+    ) -> Result<Self, ConfigError> {
+        let project_root = model.config.project_root.clone();
+        let project_path = project_root.join("build-profile.json5");
+        let raw_project = RawBuildProfile::from_value(&model.project_build_profile, &project_path)?;
+        let mut modules = BTreeMap::new();
+        for module in &model.modules {
+            modules.insert(
+                module.name.clone(),
+                ModuleBuildProfileSnapshot {
+                    root: module.root.clone(),
+                    path: module.build_profile_path.clone(),
+                    profile: module
+                        .build_profile
+                        .clone()
+                        .map(BuildProfileValue::from_value),
+                    build_option_override: module.build_option_override.clone(),
+                },
+            );
+        }
+        Ok(Self {
+            project_root,
+            project_path,
+            project: BuildProfileValue::from_value(model.project_build_profile.clone()),
+            raw_project,
+            modules,
+            build_profile_fields_override: custom_config.build_profile_fields.clone(),
         })
     }
 
@@ -1676,6 +1715,7 @@ pub(crate) struct ProjectBuildOptionResolver<'a> {
     profile_path: &'a Path,
     product_name: &'a str,
     build_mode_name: &'a str,
+    hvigor_properties: Option<&'a serde_json::Map<String, serde_json::Value>>,
 }
 
 impl<'a> ProjectBuildOptionResolver<'a> {
@@ -1692,7 +1732,16 @@ impl<'a> ProjectBuildOptionResolver<'a> {
             profile_path,
             product_name,
             build_mode_name,
+            hvigor_properties: None,
         }
+    }
+
+    pub(crate) fn with_properties(
+        mut self,
+        hvigor_properties: &'a serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        self.hvigor_properties = Some(hvigor_properties);
+        self
     }
 
     pub(crate) fn resolve(&self) -> Result<arkdown_core::BuildOption, ConfigError> {
@@ -1733,14 +1782,25 @@ impl<'a> ProjectBuildOptionResolver<'a> {
             });
         }
         let file = self.project_root.join("hvigor").join("hvigor-config.json5");
-        if !file.is_file() {
-            return Ok(());
-        }
-        let config: serde_json::Value =
-            crate::error::parse_json5(&fs_err::read_to_string(&file)?, &file)?;
-        let Some(properties) = config.get("properties") else {
-            return Ok(());
-        };
+        let loaded_properties;
+        let properties: &serde_json::Map<String, serde_json::Value> =
+            if let Some(props) = self.hvigor_properties {
+                props
+            } else {
+                if !file.is_file() {
+                    return Ok(());
+                }
+                let config: serde_json::Value =
+                    crate::error::parse_json5(&fs_err::read_to_string(&file)?, &file)?;
+                let Some(props) = config
+                    .get("properties")
+                    .and_then(serde_json::Value::as_object)
+                else {
+                    return Ok(());
+                };
+                loaded_properties = props.clone();
+                &loaded_properties
+            };
         if properties.get("ohos.align.deviceTypes").is_some() {
             return Err(ConfigError::ValidationError {
                 file,
@@ -1883,6 +1943,10 @@ impl<'a> EffectiveModuleBuildOptionResolver<'a> {
                 &module_snapshot.root,
             );
         }
+        effective.merge_layer(
+            module_snapshot.build_option_override.as_ref(),
+            &module_snapshot.root,
+        );
         let fields = &self.inventory.build_profile_fields_override;
         if !fields.is_empty() {
             let override_value = serde_json::json!({
@@ -1928,6 +1992,7 @@ impl<'a> EffectiveModuleBuildOptionResolver<'a> {
             }
             effective.merge_display_layer(module.target_build_option(self.target_name));
         }
+        effective.merge_display_layer(module_snapshot.build_option_override.as_ref());
         let fields = &self.inventory.build_profile_fields_override;
         if !fields.is_empty() {
             let override_value = serde_json::json!({
@@ -1986,16 +2051,7 @@ pub(crate) struct BuildProfileValue {
 }
 
 impl BuildProfileValue {
-    pub(crate) fn load(root: &Path) -> Result<(Self, PathBuf), ConfigError> {
-        let path = root.join("build-profile.json5");
-        if !path.exists() {
-            return Err(ConfigError::FileNotFound(path));
-        }
-        let content = fs_err::read_to_string(&path)?;
-        Ok((Self::parse(&content, &path)?, path))
-    }
-
-    fn from_value(value: serde_json::Value) -> Self {
+    pub(crate) fn from_value(value: serde_json::Value) -> Self {
         Self { value }
     }
 
@@ -2219,6 +2275,7 @@ impl BuildOptionValue {
         for pointer in [
             "/apPath",
             "/arkOptions/apPath",
+            "/arkOptions/compilePluginFile",
             "/externalNativeOptions/path",
             "/preloadSo",
             "/sourceOption/workers",
