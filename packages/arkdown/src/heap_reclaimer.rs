@@ -65,7 +65,7 @@ mod active {
 
   pub(crate) struct NapiHeapReclaimer {
     main_thread:
-      napi::threadsafe_function::ThreadsafeFunction<(), (), (), napi::Status, false, false>,
+      napi::threadsafe_function::ThreadsafeFunction<(), (), (), napi::Status, false, true>,
   }
 
   impl std::fmt::Debug for NapiHeapReclaimer {
@@ -82,6 +82,7 @@ mod active {
       })?;
       let main_thread = callback
         .build_threadsafe_function::<()>()
+        .weak::<true>()
         .build_callback(|_| Ok(()))?;
       Ok(Arc::new(Self { main_thread }))
     }

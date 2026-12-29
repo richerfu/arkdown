@@ -182,7 +182,7 @@ impl JsPlugin {
 }
 
 type CompilePluginLoaderTsfn =
-  Arc<ThreadsafeFunction<String, Unknown<'static>, FnArgs<(String,)>, Status, false, false>>;
+  Arc<ThreadsafeFunction<String, Unknown<'static>, FnArgs<(String,)>, Status, false, true>>;
 
 struct NapiCompilePluginHost {
   loader: CompilePluginLoaderTsfn,
@@ -204,6 +204,7 @@ impl NapiCompilePluginHost {
     let tsfn = Arc::new(
       loader
         .build_threadsafe_function::<String>()
+        .weak::<true>()
         .build_callback(|ctx: ThreadsafeCallContext<String>| Ok(FnArgs { data: (ctx.value,) }))?,
     );
     Ok(Arc::new(Self { loader: tsfn }))
@@ -352,7 +353,7 @@ impl arkdown_build::request::CompilePluginHost for NapiCompilePluginHost {
 }
 
 type SdkPluginDispatchTsfn =
-  Arc<ThreadsafeFunction<String, String, FnArgs<(String,)>, Status, false, false>>;
+  Arc<ThreadsafeFunction<String, String, FnArgs<(String,)>, Status, false, true>>;
 
 struct NapiSdkPluginHost {
   dispatch: SdkPluginDispatchTsfn,
@@ -371,6 +372,7 @@ impl NapiSdkPluginHost {
     let dispatch = Arc::new(
       dispatch
         .build_threadsafe_function::<String>()
+        .weak::<true>()
         .build_callback(|ctx: ThreadsafeCallContext<String>| Ok(FnArgs { data: (ctx.value,) }))?,
     );
     Ok(Arc::new(Self { dispatch }))

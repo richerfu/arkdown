@@ -139,6 +139,7 @@ test('TypeScript compile plugin executes its complete source-module lifecycle', 
   const child = spawnSync(
     process.execPath,
     [
+      '--max-old-space-size=8192',
       '-e',
       `require(${JSON.stringify(path.resolve(__dirname, '..'))}).build(JSON.parse(process.env.ARKDOWN_CHILD_CONFIG)).catch((error) => { console.error(error); process.exitCode = 1 })`,
     ],
@@ -146,8 +147,10 @@ test('TypeScript compile plugin executes its complete source-module lifecycle', 
       cwd: path.resolve(__dirname, '..'),
       env: { ...process.env, ARKDOWN_CHILD_CONFIG: JSON.stringify(config) },
       encoding: 'utf8',
+      timeout: 60_000,
     },
   )
+  assert.equal(child.signal, null, `compile-plugin child process must exit cleanly without hanging:\n${child.stderr}`)
   assert.equal(child.status, 0, `${child.stdout}\n${child.stderr}`)
   assert.doesNotMatch(
     child.stderr,

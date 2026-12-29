@@ -21,7 +21,7 @@ pub struct BuildLog {
   pub fields: serde_json::Value,
 }
 
-type LogCallback = ThreadsafeFunction<BuildLog, (), FnArgs<(BuildLog,)>, Status, false, false>;
+type LogCallback = ThreadsafeFunction<BuildLog, (), FnArgs<(BuildLog,)>, Status, false, true>;
 
 /// Each request owns its subscriber. No process-global filters, callbacks or log files.
 pub(crate) struct RuntimeObservability {
@@ -54,6 +54,7 @@ impl RuntimeObservability {
     let callback = Arc::new(
       callback
         .build_threadsafe_function::<BuildLog>()
+        .weak::<true>()
         .build_callback(|ctx: ThreadsafeCallContext<BuildLog>| Ok(FnArgs { data: (ctx.value,) }))?,
     );
     let layer = BuildLogLayer {
