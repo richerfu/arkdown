@@ -651,26 +651,24 @@ impl HvigorCompilePipeline {
     }
 
     fn record_value_is_truthy(values: &FxHashMap<String, usize>, name: &str) -> bool {
-        values.get(name).map_or_else(
-            || {
-                matches!(
-                    name,
-                    "constructor"
-                        | "__defineGetter__"
-                        | "__defineSetter__"
-                        | "hasOwnProperty"
-                        | "__lookupGetter__"
-                        | "__lookupSetter__"
-                        | "isPrototypeOf"
-                        | "propertyIsEnumerable"
-                        | "toString"
-                        | "valueOf"
-                        | "__proto__"
-                        | "toLocaleString"
-                )
-            },
-            |index| *index != 0,
-        )
+        match values.get(name) {
+            Some(index) => *index != 0,
+            None => matches!(
+                name,
+                "constructor"
+                    | "__defineGetter__"
+                    | "__defineSetter__"
+                    | "hasOwnProperty"
+                    | "__lookupGetter__"
+                    | "__lookupSetter__"
+                    | "isPrototypeOf"
+                    | "propertyIsEnumerable"
+                    | "toString"
+                    | "valueOf"
+                    | "__proto__"
+                    | "toLocaleString"
+            ),
+        }
     }
 
     fn duplicate_name(&self) -> Option<String> {

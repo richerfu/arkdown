@@ -137,211 +137,6 @@ impl<'a> EtsSourceMapBuilder<'a> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_offset_to_line_col_single_line() {
-        let src = "hello world";
-        assert_eq!(offset_to_line_col(src, 0), (0, 0));
-        assert_eq!(offset_to_line_col(src, 5), (0, 5));
-    }
-
-    #[test]
-    fn test_offset_to_line_col_multiline() {
-        let src = "line0\nline1\nline2";
-        assert_eq!(offset_to_line_col(src, 0), (0, 0));
-        assert_eq!(offset_to_line_col(src, 6), (1, 0));
-        assert_eq!(offset_to_line_col(src, 11), (1, 5));
-        assert_eq!(offset_to_line_col(src, 12), (2, 0));
-    }
-
-    #[test]
-    fn test_build_source_map_json_structure() {
-        let entries = vec![MapEntry {
-            generated_line: 2,
-            generated_col: 0,
-            src_line: 5,
-            src_col: 4,
-        }];
-        let json = EtsSourceMapBuilder::new("src/main/ets/pages/Index.ets", 5, &entries).build();
-        assert!(json.contains("\"version\":3"), "must have version 3");
-        assert!(
-            json.contains("\"sources\":[\"src/main/ets/pages/Index.ets\"]"),
-            "must have source path"
-        );
-        let value: serde_json::Value = serde_json::from_str(&json).expect("source map json");
-        let mappings = value
-            .get("mappings")
-            .and_then(serde_json::Value::as_str)
-            .expect("mappings");
-        let mut semicolons = 0;
-        let mut line_two_has_segment = false;
-        for character in mappings.chars() {
-            if character == ';' {
-                semicolons += 1;
-            } else if semicolons == 2 {
-                line_two_has_segment = true;
-            }
-        }
-        assert_eq!(semicolons, 2);
-        assert!(line_two_has_segment, "line 2 must have a segment");
-    }
-
-    #[test]
-    fn javascript_identity_map_matches_rolldown_hires_crlf_boundaries() {
-        let source_map = JavaScriptIdentitySourceMapBuilder::new("/*\r\nx", "index.js").build();
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(value["mappings"], "AAAA,CAAC,CAAC,CAAC;AACH");
-        assert_eq!(value["file"], "index.js");
-        assert_eq!(value["sources"], serde_json::json!(["index.js"]));
-        assert!(value.get("sourceRoot").is_none());
-        assert!(value.get("sourcesContent").is_none());
-    }
-
-    #[test]
-    fn standard_export_class_final_brace_maps_only_printer_end_position() {
-        let source = "export default class Example {\n    run(): void {\n    }\n}\n";
-        let source_map = HvigorStandardSourceMapBuilder::new(source, source, "Example.ets")
-            .build()
-            .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-        let mappings = value["mappings"].as_str().expect("mappings");
-        let final_line = mappings.rsplit(';').next().expect("final mapping line");
-
-        assert!(
-            !final_line.contains(','),
-            "TypeScript printer maps only the end of a top-level class closing brace: {mappings}"
-        );
-    }
-
-    #[test]
-    fn standard_direct_ohos_imports_map_local_bindings_like_typescript_printer() {
-        let original = r#"import StartupConfigEntry from '@ohos.app.appstartup.StartupConfigEntry';
-import StartupConfig from '@ohos.app.appstartup.StartupConfig';
-
-export default class ArkdownStartupConfig extends StartupConfigEntry {
-  onConfig(): StartupConfig {
-    return { timeoutMs: 1 };
-  }
-}
-"#;
-        let generated = r#"import StartupConfigEntry from "@ohos:app.appstartup.StartupConfigEntry";
-import type StartupConfig from "@ohos:app.appstartup.StartupConfig";
-export default class ArkdownStartupConfig extends StartupConfigEntry {
-    onConfig(): StartupConfig {
-        return { timeoutMs: 1 };
-    }
-}
-"#;
-        let source_map =
-            HvigorStandardSourceMapBuilder::new(generated, original, "StartupConfig.ets")
-                .build()
-                .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(
-            value["mappings"],
-            "OAAO,kBAAkB;YAClB,aAAa;AAEpB,MAAM,CAAC,OAAO,OAAO,oBAAqB,SAAQ,kBAAkB;IAClE,QAAQ,IAAI,aAAa;QACvB,OAAO,EAAE,SAAS,EAAE,CAAC,EAAE,CAAC;IAC1B,CAAC;CACF"
-        );
-    }
-
-    #[test]
-    fn standard_async_method_maps_modifier_end_and_method_start() {
-        let original = "export default class MyStartupTask {\n  async init() {\n  }\n}\n";
-        let generated = "export default class MyStartupTask {\n    async init() {\n    }\n}\n";
-        let source_map =
-            HvigorStandardSourceMapBuilder::new(generated, original, "MyStartupTask.ets")
-                .build()
-                .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(
-            value["mappings"],
-            "AAAA,MAAM,CAAC,OAAO,OAAO,aAAa;IAChC,KAAK,CAAC,IAAI;IACV,CAAC;CACF"
-        );
-    }
-
-    #[test]
-    fn standard_export_const_matches_latest_typescript_printer_mappings() {
-        let source = "export const dependencyValue: string = 'dependency';\n";
-        let source_map = HvigorStandardSourceMapBuilder::new(source, source, "Index.ets")
-            .build()
-            .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(
-            value["mappings"],
-            "AAAA,MAAM,CAAC,MAAM,eAAe,EAAE,MAAM,GAAG,YAAY,CAAC"
-        );
-    }
-
-    #[test]
-    fn standard_named_import_matches_latest_typescript_printer_boundaries() {
-        let original = concat!(
-            "import { dependencyValue } from 'share-config-har';\n",
-            "\n",
-            "export function greet(name: string): string {\n",
-            "  return `Hello, ${name}! ${dependencyValue}`;\n",
-            "}\n",
-        );
-        let generated = concat!(
-            "import { dependencyValue } from \"@normalized:N&&&share-config-har/Index&1.0.0\";\n",
-            "export function greet(name: string): string {\n",
-            "    return `Hello, ${name}! ${dependencyValue}`;\n",
-            "}\n",
-        );
-        let source_map = HvigorStandardSourceMapBuilder::new(generated, original, "Index.ets")
-            .build()
-            .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(
-            value["mappings"],
-            "OAAO,EAAE,eAAe,EAAE;AAE1B,MAAM,UAAU,KAAK,CAAC,IAAI,EAAE,MAAM,GAAG,MAAM;IACzC,OAAO,UAAU,IAAI,KAAK,eAAe,EAAE,CAAC;AAC9C,CAAC"
-        );
-    }
-
-    #[test]
-    fn standard_private_field_and_compound_assignment_match_latest_typescript_printer() {
-        let original = concat!(
-            "export function formatGreeting(name: string): string {\n",
-            "  return `Hello, ${name}!`;\n",
-            "}\n\n",
-            "export class Counter {\n",
-            "  private value: number = 0;\n\n",
-            "  increment(): number {\n",
-            "    this.value += 1;\n",
-            "    return this.value;\n",
-            "  }\n",
-            "}\n",
-        );
-        let generated = concat!(
-            "export function formatGreeting(name: string): string {\n",
-            "    return `Hello, ${name}!`;\n",
-            "}\n",
-            "export class Counter {\n",
-            "    private value: number = 0;\n",
-            "    increment(): number {\n",
-            "        this.value += 1;\n",
-            "        return this.value;\n",
-            "    }\n",
-            "}\n",
-        );
-        let source_map = HvigorStandardSourceMapBuilder::new(generated, original, "Index.ets")
-            .build()
-            .expect("standard source map");
-        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
-
-        assert_eq!(
-            value["mappings"],
-            "AAAA,MAAM,UAAU,cAAc,CAAC,IAAI,EAAE,MAAM,GAAG,MAAM;IAClD,OAAO,UAAU,IAAI,GAAG,CAAC;AAC3B,CAAC;AAED,MAAM,OAAO,OAAO;IAClB,OAAO,CAAC,KAAK,EAAE,MAAM,GAAG,CAAC,CAAC;IAE1B,SAAS,IAAI,MAAM;QACjB,IAAI,CAAC,KAAK,IAAI,CAAC,CAAC;QAChB,OAAO,IAAI,CAAC,KAAK,CAAC;IACpB,CAAC;CACF"
-        );
-    }
-}
-
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, Statement,
@@ -1490,5 +1285,210 @@ impl SourceMapLineOffsets {
         let line_start = self.offsets[line] as usize;
         let col = source[line_start..offset].encode_utf16().count() as u32;
         (line as u32, col)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_offset_to_line_col_single_line() {
+        let src = "hello world";
+        assert_eq!(offset_to_line_col(src, 0), (0, 0));
+        assert_eq!(offset_to_line_col(src, 5), (0, 5));
+    }
+
+    #[test]
+    fn test_offset_to_line_col_multiline() {
+        let src = "line0\nline1\nline2";
+        assert_eq!(offset_to_line_col(src, 0), (0, 0));
+        assert_eq!(offset_to_line_col(src, 6), (1, 0));
+        assert_eq!(offset_to_line_col(src, 11), (1, 5));
+        assert_eq!(offset_to_line_col(src, 12), (2, 0));
+    }
+
+    #[test]
+    fn test_build_source_map_json_structure() {
+        let entries = vec![MapEntry {
+            generated_line: 2,
+            generated_col: 0,
+            src_line: 5,
+            src_col: 4,
+        }];
+        let json = EtsSourceMapBuilder::new("src/main/ets/pages/Index.ets", 5, &entries).build();
+        assert!(json.contains("\"version\":3"), "must have version 3");
+        assert!(
+            json.contains("\"sources\":[\"src/main/ets/pages/Index.ets\"]"),
+            "must have source path"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json).expect("source map json");
+        let mappings = value
+            .get("mappings")
+            .and_then(serde_json::Value::as_str)
+            .expect("mappings");
+        let mut semicolons = 0;
+        let mut line_two_has_segment = false;
+        for character in mappings.chars() {
+            if character == ';' {
+                semicolons += 1;
+            } else if semicolons == 2 {
+                line_two_has_segment = true;
+            }
+        }
+        assert_eq!(semicolons, 2);
+        assert!(line_two_has_segment, "line 2 must have a segment");
+    }
+
+    #[test]
+    fn javascript_identity_map_matches_rolldown_hires_crlf_boundaries() {
+        let source_map = JavaScriptIdentitySourceMapBuilder::new("/*\r\nx", "index.js").build();
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(value["mappings"], "AAAA,CAAC,CAAC,CAAC;AACH");
+        assert_eq!(value["file"], "index.js");
+        assert_eq!(value["sources"], serde_json::json!(["index.js"]));
+        assert!(value.get("sourceRoot").is_none());
+        assert!(value.get("sourcesContent").is_none());
+    }
+
+    #[test]
+    fn standard_export_class_final_brace_maps_only_printer_end_position() {
+        let source = "export default class Example {\n    run(): void {\n    }\n}\n";
+        let source_map = HvigorStandardSourceMapBuilder::new(source, source, "Example.ets")
+            .build()
+            .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+        let mappings = value["mappings"].as_str().expect("mappings");
+        let final_line = mappings.rsplit(';').next().expect("final mapping line");
+
+        assert!(
+            !final_line.contains(','),
+            "TypeScript printer maps only the end of a top-level class closing brace: {mappings}"
+        );
+    }
+
+    #[test]
+    fn standard_direct_ohos_imports_map_local_bindings_like_typescript_printer() {
+        let original = r#"import StartupConfigEntry from '@ohos.app.appstartup.StartupConfigEntry';
+import StartupConfig from '@ohos.app.appstartup.StartupConfig';
+
+export default class ArkdownStartupConfig extends StartupConfigEntry {
+  onConfig(): StartupConfig {
+    return { timeoutMs: 1 };
+  }
+}
+"#;
+        let generated = r#"import StartupConfigEntry from "@ohos:app.appstartup.StartupConfigEntry";
+import type StartupConfig from "@ohos:app.appstartup.StartupConfig";
+export default class ArkdownStartupConfig extends StartupConfigEntry {
+    onConfig(): StartupConfig {
+        return { timeoutMs: 1 };
+    }
+}
+"#;
+        let source_map =
+            HvigorStandardSourceMapBuilder::new(generated, original, "StartupConfig.ets")
+                .build()
+                .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(
+            value["mappings"],
+            "OAAO,kBAAkB;YAClB,aAAa;AAEpB,MAAM,CAAC,OAAO,OAAO,oBAAqB,SAAQ,kBAAkB;IAClE,QAAQ,IAAI,aAAa;QACvB,OAAO,EAAE,SAAS,EAAE,CAAC,EAAE,CAAC;IAC1B,CAAC;CACF"
+        );
+    }
+
+    #[test]
+    fn standard_async_method_maps_modifier_end_and_method_start() {
+        let original = "export default class MyStartupTask {\n  async init() {\n  }\n}\n";
+        let generated = "export default class MyStartupTask {\n    async init() {\n    }\n}\n";
+        let source_map =
+            HvigorStandardSourceMapBuilder::new(generated, original, "MyStartupTask.ets")
+                .build()
+                .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(
+            value["mappings"],
+            "AAAA,MAAM,CAAC,OAAO,OAAO,aAAa;IAChC,KAAK,CAAC,IAAI;IACV,CAAC;CACF"
+        );
+    }
+
+    #[test]
+    fn standard_export_const_matches_latest_typescript_printer_mappings() {
+        let source = "export const dependencyValue: string = 'dependency';\n";
+        let source_map = HvigorStandardSourceMapBuilder::new(source, source, "Index.ets")
+            .build()
+            .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(
+            value["mappings"],
+            "AAAA,MAAM,CAAC,MAAM,eAAe,EAAE,MAAM,GAAG,YAAY,CAAC"
+        );
+    }
+
+    #[test]
+    fn standard_named_import_matches_latest_typescript_printer_boundaries() {
+        let original = concat!(
+            "import { dependencyValue } from 'share-config-har';\n",
+            "\n",
+            "export function greet(name: string): string {\n",
+            "  return `Hello, ${name}! ${dependencyValue}`;\n",
+            "}\n",
+        );
+        let generated = concat!(
+            "import { dependencyValue } from \"@normalized:N&&&share-config-har/Index&1.0.0\";\n",
+            "export function greet(name: string): string {\n",
+            "    return `Hello, ${name}! ${dependencyValue}`;\n",
+            "}\n",
+        );
+        let source_map = HvigorStandardSourceMapBuilder::new(generated, original, "Index.ets")
+            .build()
+            .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(
+            value["mappings"],
+            "OAAO,EAAE,eAAe,EAAE;AAE1B,MAAM,UAAU,KAAK,CAAC,IAAI,EAAE,MAAM,GAAG,MAAM;IACzC,OAAO,UAAU,IAAI,KAAK,eAAe,EAAE,CAAC;AAC9C,CAAC"
+        );
+    }
+
+    #[test]
+    fn standard_private_field_and_compound_assignment_match_latest_typescript_printer() {
+        let original = concat!(
+            "export function formatGreeting(name: string): string {\n",
+            "  return `Hello, ${name}!`;\n",
+            "}\n\n",
+            "export class Counter {\n",
+            "  private value: number = 0;\n\n",
+            "  increment(): number {\n",
+            "    this.value += 1;\n",
+            "    return this.value;\n",
+            "  }\n",
+            "}\n",
+        );
+        let generated = concat!(
+            "export function formatGreeting(name: string): string {\n",
+            "    return `Hello, ${name}!`;\n",
+            "}\n",
+            "export class Counter {\n",
+            "    private value: number = 0;\n",
+            "    increment(): number {\n",
+            "        this.value += 1;\n",
+            "        return this.value;\n",
+            "    }\n",
+            "}\n",
+        );
+        let source_map = HvigorStandardSourceMapBuilder::new(generated, original, "Index.ets")
+            .build()
+            .expect("standard source map");
+        let value: serde_json::Value = serde_json::from_str(&source_map).expect("source map JSON");
+
+        assert_eq!(
+            value["mappings"],
+            "AAAA,MAAM,UAAU,cAAc,CAAC,IAAI,EAAE,MAAM,GAAG,MAAM;IAClD,OAAO,UAAU,IAAI,GAAG,CAAC;AAC3B,CAAC;AAED,MAAM,OAAO,OAAO;IAClB,OAAO,CAAC,KAAK,EAAE,MAAM,GAAG,CAAC,CAAC;IAE1B,SAAS,IAAI,MAAM;QACjB,IAAI,CAAC,KAAK,IAAI,CAAC,CAAC;QAChB,OAAO,IAAI,CAAC,KAAK,CAAC;IACpB,CAAC;CACF"
+        );
     }
 }
