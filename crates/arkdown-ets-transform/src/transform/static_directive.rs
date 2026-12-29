@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Directive, Program, StringLiteral};
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::Span;
 
 /// Parser input for the ArkTS 1.2 program-level `use static` directive.
@@ -57,7 +57,7 @@ impl<'a> StaticDirectiveSource<'a> {
         else {
             return;
         };
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         program.directives.insert(
             0,
             Directive::new(

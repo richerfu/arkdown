@@ -13,11 +13,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use oxc_allocator::{Allocator, ArenaVec, CloneIn, GetAllocator};
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingIdentifier, CallExpression, Expression,
-    FormalParameterKind, FormalParameters, FunctionBody, FunctionType, ImportDeclarationSpecifier,
-    ImportOrExportKind, NumberBase, ObjectPropertyKind, PropertyKey, PropertyKind, Statement,
-    StringLiteral,
+    FormalParameterKind, FormalParameters, Function, FunctionBody, FunctionType,
+    ImportDeclarationSpecifier, ImportOrExportKind, ObjectMethodKind, ObjectPropertyKind,
+    PropertyKey, Statement, StringLiteral,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_str::{Ident, Str};
@@ -174,7 +174,7 @@ impl<'a> ResourceObject<'a> {
         }
     }
 
-    fn expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         ResourceObjectEmitter::new(self).expression(ast)
     }
 }
@@ -200,7 +200,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         Self { resource }
     }
 
-    fn expression<'c>(&self, ast: &AstBuilder<'c>) -> Expression<'c> {
+    fn expression<'c>(&self, ast: &DummyAstBuilder<'c>) -> Expression<'c> {
         Expression::new_object_expression(
             SPAN,
             ArenaVec::from_iter_in(self.properties(ast), ast),
@@ -208,7 +208,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         )
     }
 
-    fn properties<'c>(&self, ast: &AstBuilder<'c>) -> [ObjectPropertyKind<'c>; 5] {
+    fn properties<'c>(&self, ast: &DummyAstBuilder<'c>) -> [ObjectPropertyKind<'c>; 5] {
         [
             self.id_property(ast),
             self.number_property(
@@ -230,7 +230,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         ]
     }
 
-    fn id_property<'c>(&self, ast: &AstBuilder<'c>) -> ObjectPropertyKind<'c> {
+    fn id_property<'c>(&self, ast: &DummyAstBuilder<'c>) -> ObjectPropertyKind<'c> {
         match self.resource.id {
             ResourceObjectId::Literal(value) => {
                 self.number_property(ast, ResourceObjectPropertyName::ID, value)
@@ -241,7 +241,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
 
     fn runtime_id_getter<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         function: &'static str,
     ) -> ObjectPropertyKind<'c> {
         let function_identifier = || Expression::new_identifier(SPAN, function, ast);
@@ -272,7 +272,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         let alternate = Expression::new_unary_expression(
             SPAN,
             UnaryOperator::UnaryNegation,
-            Expression::new_numeric_literal(SPAN, 1.0, Some(raw), NumberBase::Decimal, ast),
+            Expression::new_numeric_literal(SPAN, 1.0, Some(raw), ast),
             ast,
         );
         let result = Expression::new_conditional_expression(SPAN, test, call, alternate, ast);
@@ -292,7 +292,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
             None,
             ast,
         );
-        let getter = Expression::new_function_expression(
+        let getter = Function::boxed(
             SPAN,
             FunctionType::FunctionExpression,
             None,
@@ -306,17 +306,18 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
             Some(body),
             ast,
         );
-        self.property_with_kind(
-            ast,
-            ResourceObjectPropertyName::ID,
+        ObjectPropertyKind::new_method_property(
+            SPAN,
+            ObjectMethodKind::Get,
+            PropertyKey::new_static_identifier(SPAN, ResourceObjectPropertyName::ID, ast),
             getter,
-            PropertyKind::Get,
+            ast,
         )
     }
 
     fn number_property<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         name: &'static str,
         value: i64,
     ) -> ObjectPropertyKind<'c> {
@@ -324,19 +325,13 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         self.property(
             ast,
             name,
-            Expression::new_numeric_literal(
-                SPAN,
-                value as f64,
-                Some(raw),
-                NumberBase::Decimal,
-                ast,
-            ),
+            Expression::new_numeric_literal(SPAN, value as f64, Some(raw), ast),
         )
     }
 
     fn name_property<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         name: &'static str,
         value: &ResourceObjectName,
     ) -> ObjectPropertyKind<'c> {
@@ -351,7 +346,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         self.property(ast, name, value)
     }
 
-    fn params_property<'c>(&self, ast: &AstBuilder<'c>) -> ObjectPropertyKind<'c> {
+    fn params_property<'c>(&self, ast: &DummyAstBuilder<'c>) -> ObjectPropertyKind<'c> {
         let elements = ArenaVec::from_iter_in(
             self.resource
                 .params
@@ -368,29 +363,17 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
 
     fn property<'c>(
         &self,
-        ast: &AstBuilder<'c>,
+        ast: &DummyAstBuilder<'c>,
         name: &'static str,
         value: Expression<'c>,
     ) -> ObjectPropertyKind<'c> {
-        self.property_with_kind(ast, name, value, PropertyKind::Init)
-    }
-
-    fn property_with_kind<'c>(
-        &self,
-        ast: &AstBuilder<'c>,
-        name: &'static str,
-        value: Expression<'c>,
-        kind: PropertyKind,
-    ) -> ObjectPropertyKind<'c> {
-        let key = if kind != PropertyKind::Get
-            && ResourceObjectPropertyName::uses_string_literal_key(name)
-        {
+        let key = if ResourceObjectPropertyName::uses_string_literal_key(name) {
             // Latest `process_ui_syntax.js::createResourceParam` constructs
             // id/type/bundle/module keys with `createStringLiteral`; `params`
             // alone is created with `createIdentifier`. Keeping this AST shape
             // matters because CompileArkTS feeds the emitted source into
             // es2abc, including generated closure-name hashing.
-            PropertyKey::StringLiteral(StringLiteral::boxed(
+            PropertyKey::StaticStringLiteral(StringLiteral::boxed(
                 SPAN,
                 Str::from_str_in(name, ast),
                 None,
@@ -399,7 +382,7 @@ impl<'a, 'b> ResourceObjectEmitter<'a, 'b> {
         } else {
             PropertyKey::new_static_identifier(SPAN, name, ast)
         };
-        ObjectPropertyKind::new_object_property(SPAN, kind, key, value, false, false, false, ast)
+        ObjectPropertyKind::new_object_property(SPAN, key, value, false, ast)
     }
 }
 
@@ -682,7 +665,7 @@ impl<'a> ResourceReferenceMutator<'a, '_> {
         if already_imported {
             return;
         }
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let specifiers = ArenaVec::from_iter_in(
             [
                 ResourceTransformContext::MODULE_NAME,
@@ -724,7 +707,7 @@ impl<'a> ResourceReferenceMutator<'a, '_> {
             ResourceCallName::RAWFILE => self.rawfile_object(call),
             _ => return None,
         }?;
-        Some(replacement.expression(&AstBuilder::new(self.allocator)))
+        Some(replacement.expression(&DummyAstBuilder::new(self.allocator)))
     }
 
     fn resource_object(&mut self, call: &CallExpression<'_>) -> Option<ResourceObject<'a>> {

@@ -2,6 +2,25 @@
   {
     "name": "oxc",
     "repository": "https://github.com/ohos-rs/oxc",
+    "revision": "37a22a93cd6ebe8474829765093cb908f0b9d299",
+    "license": "MIT",
+    "kind": "linked dependency",
+    "files": [
+      {
+        "path": "oxc/LICENSE",
+        "source": "https://github.com/ohos-rs/oxc/blob/37a22a93cd6ebe8474829765093cb908f0b9d299/LICENSE",
+        "sha256": "95ced5ecf1133fbf41d409b5555c86c344f83f3b019926057ddbc07cfdcc27b3"
+      },
+      {
+        "path": "oxc/THIRD-PARTY-LICENSE",
+        "source": "https://github.com/ohos-rs/oxc/blob/37a22a93cd6ebe8474829765093cb908f0b9d299/THIRD-PARTY-LICENSE",
+        "sha256": "77643247a04db72198cea3c8b73751091821b4d51b5448fd65501127a9db5111"
+      }
+    ]
+  },
+  {
+    "name": "oxc (via Rolldown)",
+    "repository": "https://github.com/ohos-rs/oxc",
     "revision": "1526b2c932d211c25d85dd172018889d0aeda776",
     "license": "MIT",
     "kind": "linked dependency",
@@ -40,19 +59,19 @@
   {
     "name": "tsrs",
     "repository": "https://github.com/ohos-rs/tsrs.git",
-    "revision": "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e",
+    "revision": "5f00a38392dcb012bb62727131dea34554da62d2",
     "license": "Apache-2.0",
     "kind": "linked dependency",
     "files": [
       {
         "path": "tsrs/LICENSE",
-        "source": "https://github.com/ohos-rs/tsrs/blob/cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e/LICENSE",
+        "source": "https://github.com/ohos-rs/tsrs/blob/5f00a38392dcb012bb62727131dea34554da62d2/LICENSE",
         "sha256": "a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47"
       },
       {
         "path": "tsrs/NOTICE",
-        "source": "https://github.com/ohos-rs/tsrs/blob/cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e/NOTICE",
-        "sha256": "1a4f42d83bf205aaf1b474e1a8c133cc5365003a188ba5f257d8aa4741355118"
+        "source": "https://github.com/ohos-rs/tsrs/blob/5f00a38392dcb012bb62727131dea34554da62d2/NOTICE",
+        "sha256": "e2e5544c44dabf755a0df8caf732f4af4d02e0016f75743e8c43824184148614"
       }
     ]
   },

@@ -22,12 +22,11 @@ use oxc_ast::ast::{
     BindingIdentifier, BindingPattern, ClassBody, ClassElement, ClassType, ConditionalExpression,
     DoWhileStatement, Expression, ForInStatement, ForOfStatement, ForStatement, FormalParameter,
     FormalParameterKind, FormalParameters, Function, FunctionBody, FunctionType, IdentifierName,
-    IfStatement, MemberExpression, MethodDefinitionKind, MethodDefinitionType, NumberBase,
-    ObjectPropertyKind, PropertyDefinitionType, PropertyKey, PropertyKind, SimpleAssignmentTarget,
-    Statement, SwitchStatement, TryStatement, VariableDeclarationKind, VariableDeclarator,
-    WhileStatement,
+    IfStatement, MemberExpression, MethodDefinitionKind, MethodDefinitionType, ObjectPropertyKind,
+    PropertyDefinitionType, PropertyKey, SimpleAssignmentTarget, Statement, SwitchStatement,
+    TryStatement, VariableDeclarationKind, VariableDeclarator, WhileStatement,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_codegen::Codegen;
 use oxc_parser::Parser;
@@ -62,13 +61,13 @@ impl BjcCovRuntimeName {
 }
 
 struct BjcCovRuntimeEmitter<'a> {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
 }
 
 impl<'a> BjcCovRuntimeEmitter<'a> {
     fn new(allocator: &'a Allocator) -> Self {
         Self {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
         }
     }
 
@@ -118,7 +117,6 @@ impl<'a> BjcCovRuntimeEmitter<'a> {
             self.property_key(BjcCovRuntimeName::COVERAGE),
             None,
             None,
-            false,
             false,
             false,
             false,
@@ -262,7 +260,6 @@ impl<'a> BjcCovRuntimeEmitter<'a> {
             self.property_key(name),
             function,
             kind,
-            false,
             false,
             false,
             false,
@@ -412,13 +409,7 @@ impl<'a> BjcCovRuntimeEmitter<'a> {
                     self.function_record_expression(BjcCovRuntimeName::FUNC),
                     BjcCovRuntimeName::REGIONS,
                 ),
-                Expression::new_numeric_literal(
-                    SPAN,
-                    0.0,
-                    Some("0".into()),
-                    NumberBase::Decimal,
-                    &self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, 0.0, Some("0".into()), &self.ast),
             ),
             BjcCovRuntimeName::COUNT,
         )
@@ -627,7 +618,7 @@ impl<'a> CoverageInstrumenter<'a> {
         CoverageAstInstrumenter::new(&allocator, generated_names.bcv_var())
             .visit_program(&mut parsed.program);
 
-        let ast = AstBuilder::new(&allocator);
+        let ast = DummyAstBuilder::new(&allocator);
         let mut body = OxcVec::new_in(&&allocator);
         body.extend(BjcCovRuntimeEmitter::new(&allocator).statements());
         body.extend(
@@ -726,7 +717,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn statements<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         functions: &[FunctionInfo],
     ) -> OxcVec<'b, Statement<'b>> {
         OxcVec::from_iter_in(
@@ -740,7 +731,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn coverage_data_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         functions: &[FunctionInfo],
     ) -> Statement<'b> {
         Statement::new_variable_declaration(
@@ -789,7 +780,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
         )
     }
 
-    fn bjc_instance_statement<'b>(&self, ast: &AstBuilder<'b>) -> Statement<'b> {
+    fn bjc_instance_statement<'b>(&self, ast: &DummyAstBuilder<'b>) -> Statement<'b> {
         Statement::new_variable_declaration(
             SPAN,
             VariableDeclarationKind::Let,
@@ -828,7 +819,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn functions_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         functions: &[FunctionInfo],
     ) -> Expression<'b> {
         Expression::new_array_expression(
@@ -845,7 +836,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn function_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function: &FunctionInfo,
     ) -> Expression<'b> {
         Expression::new_object_expression(
@@ -882,7 +873,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn regions_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function: &FunctionInfo,
     ) -> Expression<'b> {
         Expression::new_array_expression(
@@ -898,7 +889,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
 
     fn branches_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function: &FunctionInfo,
     ) -> Expression<'b> {
         Expression::new_array_expression(
@@ -914,7 +905,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
         )
     }
 
-    fn count_object_expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn count_object_expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         Expression::new_object_expression(
             SPAN,
             OxcVec::from_value_in(
@@ -925,7 +916,7 @@ impl<'a> CoveragePreludeEmitter<'a> {
         )
     }
 
-    fn branch_object_expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn branch_object_expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         Expression::new_object_expression(
             SPAN,
             OxcVec::from_iter_in(
@@ -947,23 +938,20 @@ impl<'a> CoveragePreludeEmitter<'a> {
         )
     }
 
-    fn zero_expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
-        Expression::new_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal, ast)
+    fn zero_expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
+        Expression::new_numeric_literal(SPAN, 0.0, None, ast)
     }
 
     fn property<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         name: &str,
         value: Expression<'b>,
     ) -> ObjectPropertyKind<'b> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(SPAN, ast.allocator().alloc_str(name), ast),
             value,
-            false,
-            false,
             false,
             ast,
         )
@@ -981,7 +969,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn function_entry_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function_index: usize,
     ) -> Statement<'b> {
         self.call_statement(
@@ -993,7 +981,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn region_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function_index: usize,
         region_index: usize,
     ) -> Statement<'b> {
@@ -1009,7 +997,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn branch_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function_index: usize,
         branch_index: usize,
         true_or_false: bool,
@@ -1027,7 +1015,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn call_statement<'b, const N: usize>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         method: &str,
         arguments: [Argument<'b>; N],
     ) -> Statement<'b> {
@@ -1040,7 +1028,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn branch_call_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function_index: usize,
         branch_index: usize,
         true_or_false: bool,
@@ -1061,7 +1049,7 @@ impl<'a> CoverageCallEmitter<'a> {
 
     fn instrument_call_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         method: &str,
         arguments: oxc_allocator::Vec<'b, Argument<'b>>,
     ) -> Expression<'b> {
@@ -1081,12 +1069,11 @@ impl<'a> CoverageCallEmitter<'a> {
         )
     }
 
-    fn index_argument<'b>(&self, ast: &AstBuilder<'b>, index: usize) -> Argument<'b> {
+    fn index_argument<'b>(&self, ast: &DummyAstBuilder<'b>, index: usize) -> Argument<'b> {
         Argument::from(Expression::new_numeric_literal(
             SPAN,
             index as f64,
             Some(ast.allocator().alloc_str(&index.to_string()).into()),
-            NumberBase::Decimal,
             ast,
         ))
     }
@@ -1279,7 +1266,7 @@ impl<'a> Visit<'a> for FunctionCollector<'_> {
 }
 
 struct CoverageAstInstrumenter<'a> {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
     call_emitter: CoverageCallEmitter<'a>,
     next_function_index: usize,
     function_stack: Vec<FunctionInstrumentationState>,
@@ -1288,7 +1275,7 @@ struct CoverageAstInstrumenter<'a> {
 impl<'a> CoverageAstInstrumenter<'a> {
     fn new(allocator: &'a Allocator, bcv_var: &'a str) -> Self {
         Self {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             call_emitter: CoverageCallEmitter::new(bcv_var),
             next_function_index: 0,
             function_stack: Vec::new(),

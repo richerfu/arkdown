@@ -3,10 +3,10 @@ use oxc_allocator::{Allocator, ArenaBox, CloneIn, GetAllocator, Vec as OxcVec};
 use oxc_ast::ast::{
     Argument, ArkUIComponentExpression, ArrowFunctionBody, AssignmentTarget, BindingPattern,
     Expression, FormalParameter, FormalParameters, FunctionBody, IdentifierName, MemberExpression,
-    NumberBase, ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind, Statement,
-    VariableDeclarationKind, VariableDeclarator,
+    ObjectExpression, ObjectPropertyKind, PropertyKey, Statement, VariableDeclarationKind,
+    VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::Span;
 use oxc_span::SPAN;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
@@ -39,7 +39,7 @@ impl CustomComponentStatementEmitter {
         source_metadata: &BuildSourceMetadata<'_>,
         context: &BuildContext,
     ) -> OxcVec<'a, Statement<'a>> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut statements = OxcVec::new_in(&allocator);
         let mut common_stmts = OxcVec::new_in(&allocator);
         let create_arguments = if id_is_only_argumented_attribute {
@@ -72,7 +72,7 @@ impl CustomComponentStatementEmitter {
         };
         statements.push(
             ViewpuStatementAstEmitter::observe_component_creation_ast_statement(
-                AstBuilder::new(allocator),
+                DummyAstBuilder::new(allocator),
                 context.use_parent_context,
                 global_builder_parameter,
                 &context.runtime_names().component_common,
@@ -132,7 +132,7 @@ impl CustomComponentStatementEmitter {
                 builder_param,
                 context,
             );
-            let ast = &AstBuilder::new(allocator);
+            let ast = &DummyAstBuilder::new(allocator);
             statements.push(
                 ReusableV2CustomComponentAstEmitter::new(
                     allocator,
@@ -149,7 +149,7 @@ impl CustomComponentStatementEmitter {
             return statements;
         }
         if component_info.is_some_and(|info| info.reusable) {
-            let ast = &AstBuilder::new(allocator);
+            let ast = &DummyAstBuilder::new(allocator);
             let mut recycle_stmts = OxcVec::new_in(&allocator);
             recycle_stmts.push(ComponentCallStatementEmitter::empty(
                 ast,
@@ -158,7 +158,7 @@ impl CustomComponentStatementEmitter {
             ));
             statements.push(
                 ViewpuStatementAstEmitter::observe_component_creation_ast_statement(
-                    AstBuilder::new(allocator),
+                    DummyAstBuilder::new(allocator),
                     context.use_parent_context,
                     None,
                     &context.runtime_names().component_recycle,
@@ -198,7 +198,7 @@ impl CustomComponentStatementEmitter {
         let runtime_base_name = component_info
             .map(CustomComponentInfo::runtime_base_name)
             .unwrap_or_else(|| context.custom_component_base_name());
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         statements.push(
             CustomComponentAstEmitter {
                 allocator,
@@ -238,7 +238,7 @@ impl CustomComponentStatementEmitter {
             builder_param,
             context,
         );
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let reuse_id = reuse_id
             .and_then(|argument| argument.as_expression())
             .map(|expression| expression.clone_in(allocator))
@@ -264,7 +264,7 @@ impl CustomComponentStatementEmitter {
 
 struct ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
     allocator: &'a Allocator,
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
     name: &'b str,
     component_callee: Expression<'a>,
     page: &'b str,
@@ -277,7 +277,7 @@ impl<'a, 'ast, 'b> ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
     #[allow(clippy::too_many_arguments)]
     fn new(
         allocator: &'a Allocator,
-        ast: &'ast AstBuilder<'a>,
+        ast: &'ast DummyAstBuilder<'a>,
         name: &'b str,
         component_callee: Expression<'a>,
         page: &'b str,
@@ -420,7 +420,7 @@ impl<'a, 'ast, 'b> ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
             SPAN,
             target_version,
             BinaryOperator::GreaterEqualThan,
-            Expression::new_numeric_literal(SPAN, 26.0, None, NumberBase::Decimal, self.ast),
+            Expression::new_numeric_literal(SPAN, 26.0, None, self.ast),
             self.ast,
         )
     }
@@ -468,23 +468,11 @@ impl<'a, 'ast, 'b> ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_LINE,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.line as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.line as f64, None, self.ast),
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_COL,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.col as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.col as f64, None, self.ast),
             ),
         ])
     }
@@ -520,15 +508,12 @@ impl<'a, 'ast, 'b> ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
     fn object_property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 self.ast.allocator().alloc_str(name),
                 self.ast,
             ),
             value,
-            false,
-            false,
             false,
             self.ast,
         )
@@ -537,7 +522,7 @@ impl<'a, 'ast, 'b> ReusableV2CustomComponentAstEmitter<'a, 'ast, 'b> {
 
 struct CustomComponentAstEmitter<'a, 'ast, 'b> {
     allocator: &'a Allocator,
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
     name: &'b str,
     component_callee: Expression<'a>,
     page: &'b str,
@@ -804,23 +789,11 @@ impl<'a, 'ast, 'b> CustomComponentAstEmitter<'a, 'ast, 'b> {
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_LINE,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.line as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.line as f64, None, self.ast),
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_COL,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.col as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.col as f64, None, self.ast),
             ),
         ])
     }
@@ -974,15 +947,12 @@ impl<'a, 'ast, 'b> CustomComponentAstEmitter<'a, 'ast, 'b> {
     fn object_property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 self.ast.allocator().alloc_str(name),
                 self.ast,
             ),
             value,
-            false,
-            false,
             false,
             self.ast,
         )
@@ -991,7 +961,7 @@ impl<'a, 'ast, 'b> CustomComponentAstEmitter<'a, 'ast, 'b> {
 
 struct ReusableCustomComponentAstEmitter<'a, 'ast, 'b> {
     allocator: &'a Allocator,
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
     component_callee: Expression<'a>,
     page: &'b str,
     line: usize,
@@ -1510,23 +1480,11 @@ impl<'a, 'ast, 'b> ReusableCustomComponentAstEmitter<'a, 'ast, 'b> {
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_LINE,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.line as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.line as f64, None, self.ast),
             ),
             self.object_property(
                 GeneratedViewpuName::SOURCE_COL,
-                Expression::new_numeric_literal(
-                    SPAN,
-                    self.col as f64,
-                    None,
-                    NumberBase::Decimal,
-                    self.ast,
-                ),
+                Expression::new_numeric_literal(SPAN, self.col as f64, None, self.ast),
             ),
         ])
     }
@@ -1659,15 +1617,12 @@ impl<'a, 'ast, 'b> ReusableCustomComponentAstEmitter<'a, 'ast, 'b> {
     fn object_property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 self.ast.allocator().alloc_str(name),
                 self.ast,
             ),
             value,
-            false,
-            false,
             false,
             self.ast,
         )
@@ -1719,7 +1674,7 @@ impl<'a> CustomComponentParamExpressions<'a> {
         builder_param: Option<(&str, OxcVec<'a, Statement<'a>>)>,
         context: &BuildContext,
     ) -> Self {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let builder_param = builder_param.map(|(name, statements)| {
             let body = FunctionBody::new(SPAN, OxcVec::new_in(ast), statements, ast);
             let expression = Expression::new_arrow_function_expression(
@@ -1855,7 +1810,7 @@ impl<'a> CustomComponentParamExpressions<'a> {
         allocator: &'a Allocator,
         arguments: &[Argument<'_>],
     ) -> Expression<'a> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut expressions = OxcVec::new_in(&allocator);
         for argument in arguments {
             match argument {
@@ -1886,11 +1841,11 @@ enum ParamMode {
 
 struct CustomComponentObjectEmitter<'a, 'ast> {
     allocator: &'a Allocator,
-    ast: &'ast AstBuilder<'a>,
+    ast: &'ast DummyAstBuilder<'a>,
 }
 
 impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
-    fn new(allocator: &'a Allocator, ast: &'ast AstBuilder<'a>) -> Self {
+    fn new(allocator: &'a Allocator, ast: &'ast DummyAstBuilder<'a>) -> Self {
         Self { allocator, ast }
     }
 
@@ -1935,15 +1890,12 @@ impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
         }
         properties.push(ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 self.ast.allocator().alloc_str(name),
                 self.ast,
             ),
             value.clone_in(self.allocator),
-            false,
-            false,
             false,
             self.ast,
         ));
@@ -2059,15 +2011,12 @@ impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
         );
         Some(ObjectPropertyKind::new_object_property(
             property.span,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 property.span,
                 self.allocator.alloc_str(&event_name),
                 self.ast,
             ),
             callback,
-            false,
-            false,
             false,
             self.ast,
         ))
@@ -2109,16 +2058,16 @@ impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
         mode: ParamMode,
         context: &BuildContext,
     ) -> Option<ObjectPropertyKind<'a>> {
+        let key_name = property.key().and_then(Self::property_key_name);
+        if mode == ParamMode::Update
+            && !key_name.as_deref().is_some_and(|name| {
+                component_info.is_some_and(|info| info.update_props.contains(name))
+            })
+        {
+            return None;
+        }
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
-                let key_name = Self::property_key_name(&property.key);
-                if mode == ParamMode::Update
-                    && !key_name.as_deref().is_some_and(|name| {
-                        component_info.is_some_and(|info| info.update_props.contains(name))
-                    })
-                {
-                    return None;
-                }
                 let value = self.value_expression(
                     &property.value,
                     key_name.as_deref(),
@@ -2128,25 +2077,14 @@ impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
                 );
                 Some(ObjectPropertyKind::new_object_property(
                     property.span,
-                    property.kind,
                     property.key.clone_in(self.allocator),
                     value,
-                    property.method,
                     property.shorthand,
-                    property.computed,
                     self.ast,
                 ))
             }
-            ObjectPropertyKind::SpreadProperty(spread) => {
-                if mode == ParamMode::Update {
-                    None
-                } else {
-                    Some(ObjectPropertyKind::new_spread_property(
-                        spread.span,
-                        spread.argument.clone_in(self.allocator),
-                        self.ast,
-                    ))
-                }
+            ObjectPropertyKind::SpreadProperty(_) | ObjectPropertyKind::MethodProperty(_) => {
+                Some(property.clone_in(self.allocator))
             }
         }
     }
@@ -2299,7 +2237,9 @@ impl<'a, 'ast> CustomComponentObjectEmitter<'a, 'ast> {
     fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
         match key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-            PropertyKey::StringLiteral(literal) => Some(literal.value.to_owned_text()),
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                Some(literal.value.to_owned_text())
+            }
             _ => None,
         }
     }

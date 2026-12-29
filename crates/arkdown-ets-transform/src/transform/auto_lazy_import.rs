@@ -11,7 +11,7 @@ use oxc_allocator::{Allocator, CloneIn, GetAllocator};
 use oxc_ast::ast::{
     ImportDeclaration, ImportDeclarationSpecifier, LazyImportDeclaration, Program, Statement,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_codegen::{CodegenOptions, CommentOptions, IndentChar};
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
@@ -76,7 +76,7 @@ pub(crate) fn lower_program<'a>(
         semantic_ret.semantic.into_scoping()
     };
 
-    let ast = AstBuilder::new(allocator);
+    let ast = DummyAstBuilder::new(allocator);
     let mut changed = false;
     for statement in &mut program.body {
         let Statement::ImportDeclaration(import) = statement else {
@@ -111,7 +111,7 @@ fn is_not_auto_lazy_import(options: &TransformOptions) -> bool {
 fn lazy_import<'a>(
     import: &ImportDeclaration<'a>,
     scoping: &oxc_semantic::Scoping,
-    ast: &AstBuilder<'a>,
+    ast: &DummyAstBuilder<'a>,
 ) -> Option<ArenaBox<'a, LazyImportDeclaration<'a>>> {
     if import.import_kind.is_type() {
         return None;

@@ -10,7 +10,7 @@ use oxc_ast::ast::{
     ExportNamedDeclaration, ImportDeclaration, ImportDeclarationSpecifier, Program, Statement,
     StringLiteral, TSImportEqualsDeclaration, TSModuleReference, TSTypeName,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_codegen::{Codegen, CodegenOptions, IndentChar};
 use oxc_parser::Parser;
@@ -216,7 +216,7 @@ impl<'a> TypeOnlyNamedImportSplitter<'a> {
             split_plans.push(split_plan);
         }
 
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let mut changed = false;
         let mut body = OxcVec::new_in(&allocator);
         let old_body = std::mem::replace(&mut program.body, OxcVec::new_in(&allocator));
@@ -758,7 +758,7 @@ struct StaticModuleSpecifierRewriter<'a, 'rewrite, Rewrite>
 where
     Rewrite: FnMut(&str) -> Option<String>,
 {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
     type_only_policy: TypeOnlySpecifierPolicy,
     rewrite: &'rewrite mut Rewrite,
     changed: bool,
@@ -774,7 +774,7 @@ where
         rewrite: &'rewrite mut Rewrite,
     ) -> Self {
         Self {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             type_only_policy,
             rewrite,
             changed: false,
@@ -901,7 +901,7 @@ impl<'a> TypeOnlyReexportSplitter<'a> {
             split_plans.push(split_plan);
         }
 
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let mut changed = false;
         let mut body = OxcVec::new_in(&allocator);
         let old_body = std::mem::replace(&mut program.body, OxcVec::new_in(&allocator));
@@ -1309,7 +1309,11 @@ impl<'a, 'b> BindingNameCollector<'a, 'b> {
                 }
             }
             BindingPattern::ArrayPattern(pattern) => {
-                for element in pattern.elements.iter().flatten() {
+                for element in pattern
+                    .elements
+                    .iter()
+                    .filter_map(|element| element.as_binding_pattern())
+                {
                     BindingNameCollector::new(element, self.exports).collect();
                 }
                 if let Some(rest) = &pattern.rest {

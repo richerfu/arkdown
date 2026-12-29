@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use arkdown_core::ArktsLanguageVersion;
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{ImportOrExportKind, LazyImportDeclaration, Statement};
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_codegen::Codegen;
 use oxc_parser::Parser;
 
@@ -61,7 +61,7 @@ impl<'a> LazyImportRolldownAdapter<'a> {
             return Cow::Borrowed(self.source);
         }
 
-        let ast = AstBuilder::new(&allocator);
+        let ast = DummyAstBuilder::new(&allocator);
         let mut body = oxc_allocator::Vec::with_capacity_in(parsed.program.body.len(), &ast);
         let old_body =
             std::mem::replace(&mut parsed.program.body, oxc_allocator::Vec::new_in(&ast));
@@ -83,7 +83,7 @@ impl<'a> LazyImportRolldownAdapter<'a> {
         declaration: &LazyImportDeclaration<'_>,
         allocator: &'ast Allocator,
     ) -> Statement<'ast> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         Statement::new_import_declaration(
             declaration.span,
             declaration

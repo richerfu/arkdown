@@ -311,7 +311,7 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
     pub(super) fn push_statements<'b>(
         &self,
         stmts: &mut OxcVec<'b, Statement<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) {
         self.push_statements_with_trailing(stmts, None, ast, allocator);
@@ -324,7 +324,7 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
         &self,
         stmts: &mut OxcVec<'b, Statement<'b>>,
         trailing: Option<Statement<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) {
         if self
@@ -442,7 +442,7 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
         &self,
         stmts: &mut OxcVec<'b, Statement<'b>>,
         state_styles: &StateStylesAttributeList<'a>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) {
         for state in &state_styles.states {
@@ -472,7 +472,7 @@ impl<'a, 'ctx> LeafAttributeStatementEmitter<'a, 'ctx> {
 
     pub(super) fn visual_state_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         state: Option<&str>,
     ) -> Statement<'b> {
         let runtime_names = self.context.runtime_names();
@@ -748,19 +748,19 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
             .is_component_double_exclamation_property(self.component_name, self.attr_name)
             && arguments.len() == 1;
         if !should_rewrite_style && !should_rewrite_component {
-            let ast = AstBuilder::new(allocator);
+            let ast = DummyAstBuilder::new(allocator);
             return OxcVec::from_iter_in(arguments, &ast);
         }
         let Some(first_expression) = arguments.first().and_then(Argument::as_expression) else {
-            let ast = AstBuilder::new(allocator);
+            let ast = DummyAstBuilder::new(allocator);
             return OxcVec::from_iter_in(arguments, &ast);
         };
         let emitter = DoubleExclamationBindingEmitter::new(self.context);
         let Some(value) = emitter.updated_expression(first_expression, allocator) else {
-            let ast = AstBuilder::new(allocator);
+            let ast = DummyAstBuilder::new(allocator);
             return OxcVec::from_iter_in(arguments, &ast);
         };
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let mut rewritten = OxcVec::with_capacity_in(arguments.len(), &ast);
         rewritten.push(Argument::from(
             emitter.value_change_object_from_value(value, allocator),
@@ -816,7 +816,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
             && arguments.len() == 1;
         if !should_rewrite_style && !should_rewrite_component {
             return {
-                let b = AstBuilder::new(allocator);
+                let b = DummyAstBuilder::new(allocator);
                 OxcVec::from_iter_in(arguments, &b)
             };
         }
@@ -835,7 +835,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         let Expression::ObjectExpression(object) = expression else {
             return self.plain_expression(expression, allocator);
         };
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let runtime_names = self.context.runtime_names();
         let properties = OxcVec::from_iter_in(
             object.properties.iter().map(|property| {
@@ -847,7 +847,6 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                 }) {
                     return ObjectPropertyKind::new_object_property(
                         property.span,
-                        property.kind,
                         property.key.clone_in(allocator),
                         self.builder_initializer_expression(
                             &property.value,
@@ -855,8 +854,6 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                             allocator,
                         ),
                         false,
-                        false,
-                        property.computed,
                         ast,
                     );
                 }
@@ -881,7 +878,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         let oxc_ast::ast::ArrowFunctionBody::FunctionBody(function_body) = &arrow.body else {
             return None;
         };
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let statements = oxc_allocator::ArenaVec::from_iter_in(
             function_body
                 .statements
@@ -928,7 +925,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
             .as_ref()
             .map(|expression| self.drag_return_expression(expression, allocator));
         {
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             Statement::new_return_statement(return_statement.span, argument, &b)
         }
     }
@@ -941,7 +938,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         let Expression::ObjectExpression(object) = expression else {
             return self.builder_initializer_expression(expression, self.attr_name, allocator);
         };
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let builder_property = self.context.runtime_names().builder_property.as_str();
         let properties = OxcVec::from_iter_in(
             object.properties.iter().map(|property| {
@@ -955,7 +952,6 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                 {
                     return ObjectPropertyKind::new_object_property(
                         property.span,
-                        property.kind,
                         property.key.clone_in(allocator),
                         self.builder_initializer_expression(
                             &property.value,
@@ -963,8 +959,6 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                             allocator,
                         ),
                         false,
-                        false,
-                        property.computed,
                         ast,
                     );
                 }
@@ -1000,7 +994,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         allocator: &'b Allocator,
     ) -> Option<Expression<'b>> {
         if let Expression::ConditionalExpression(conditional) = expression {
-            let ast = &AstBuilder::new(allocator);
+            let ast = &DummyAstBuilder::new(allocator);
             let consequent = self
                 .builder_attribute_expression_for_attr(
                     &conditional.consequent,
@@ -1024,7 +1018,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
             let bound = self.bound_expression(
                 target,
                 {
-                    let b = AstBuilder::new(allocator);
+                    let b = DummyAstBuilder::new(allocator);
                     OxcVec::new_in(&b)
                 },
                 allocator,
@@ -1088,7 +1082,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         object: &ObjectExpression<'_>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let properties = OxcVec::from_iter_in(
             object.properties.iter().map(|property| {
                 let ObjectPropertyKind::ObjectProperty(property) = property else {
@@ -1109,12 +1103,9 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                     .unwrap_or_else(|| self.plain_expression(&property.value, allocator));
                 ObjectPropertyKind::new_object_property(
                     property.span,
-                    property.kind,
                     property.key.clone_in(allocator),
                     value,
                     false,
-                    false,
-                    property.computed,
                     ast,
                 )
             }),
@@ -1132,7 +1123,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
             return Some(self.bound_expression(
                 target,
                 {
-                    let b = AstBuilder::new(allocator);
+                    let b = DummyAstBuilder::new(allocator);
                     OxcVec::new_in(&b)
                 },
                 allocator,
@@ -1157,7 +1148,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         call: &CallExpression<'_>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let call_member = MemberExpression::new_static_member_expression(
             SPAN,
             callee,
@@ -1213,7 +1204,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         call: &CallExpression<'_>,
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         if call.arguments.len() == 1 {
             if let Some(Expression::ObjectExpression(object)) =
                 call.arguments.first().and_then(Argument::as_expression)
@@ -1258,10 +1249,9 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         value: Expression<'b>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let property = ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 ast.allocator()
@@ -1269,8 +1259,6 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
                 ast,
             ),
             value,
-            false,
-            false,
             false,
             ast,
         );
@@ -1283,7 +1271,7 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         extra_arguments: OxcVec<'b, Argument<'b>>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let bind_member = MemberExpression::new_static_member_expression(
             SPAN,
             target,
@@ -1336,11 +1324,12 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         property: &ObjectPropertyKind<'_>,
         allocator: &'b Allocator,
     ) -> ObjectPropertyKind<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
                 self.plain_regular_object_property(property, allocator)
             }
+            ObjectPropertyKind::MethodProperty(_) => property.clone_in(allocator),
             ObjectPropertyKind::SpreadProperty(spread) => ObjectPropertyKind::new_spread_property(
                 spread.span,
                 self.plain_expression(&spread.argument, allocator),
@@ -1355,15 +1344,12 @@ impl<'a, 'ctx> AttributeBindingArgumentEmitter<'a, 'ctx> {
         allocator: &'b Allocator,
     ) -> ObjectPropertyKind<'b> {
         {
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             ObjectPropertyKind::new_object_property(
                 property.span,
-                property.kind,
                 property.key.clone_in(allocator),
                 self.plain_expression(&property.value, allocator),
-                property.method,
                 property.shorthand,
-                property.computed,
                 &b,
             )
         }
@@ -1397,7 +1383,7 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
         arguments: &[Argument<'_>],
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut emitted = OxcVec::from_iter_in(
             arguments
                 .iter()
@@ -1413,7 +1399,7 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
         arguments: &[&Argument<'_>],
         allocator: &'b Allocator,
     ) -> OxcVec<'b, Argument<'b>> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut emitted = OxcVec::from_iter_in(
             arguments
                 .iter()
@@ -1427,7 +1413,7 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
     pub(super) fn push_xcomponent_module_identity<'b>(
         &self,
         arguments: &mut OxcVec<'b, Argument<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
     ) {
         if self.context.component_kind(self.component_name) != ArkuiRuntimeComponentKind::XComponent
         {
@@ -1493,7 +1479,7 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
                 return attribute_emitter.bound_expression(
                     target,
                     {
-                        let b = AstBuilder::new(allocator);
+                        let b = DummyAstBuilder::new(allocator);
                         OxcVec::new_in(&b)
                     },
                     allocator,
@@ -1525,7 +1511,7 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
         if !has_double_binding && !needs_builder {
             return self.plain_expression(expression, allocator);
         }
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut properties = OxcVec::with_capacity_in(object.properties.len() * 2, ast);
         for property in &object.properties {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
@@ -1546,12 +1532,9 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
                 {
                     properties.push(ObjectPropertyKind::new_object_property(
                         property.span,
-                        property.kind,
                         property.key.clone_in(allocator),
                         value.clone_in(allocator),
                         false,
-                        false,
-                        property.computed,
                         ast,
                     ));
                     properties.push(
@@ -1573,12 +1556,9 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
                 {
                     properties.push(ObjectPropertyKind::new_object_property(
                         property.span,
-                        property.kind,
                         property.key.clone_in(allocator),
                         value,
                         false,
-                        false,
-                        property.computed,
                         ast,
                     ));
                     continue;
@@ -1597,12 +1577,9 @@ impl<'a, 'ctx> CreateArgumentEmitter<'a, 'ctx> {
                     });
                 properties.push(ObjectPropertyKind::new_object_property(
                     property.span,
-                    property.kind,
                     property.key.clone_in(allocator),
                     value,
                     false,
-                    false,
-                    property.computed,
                     ast,
                 ));
                 continue;
@@ -1672,10 +1649,9 @@ impl<'ctx> DoubleExclamationBindingEmitter<'ctx> {
         value: Expression<'b>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let value_property = ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 ast.allocator()
@@ -1684,13 +1660,10 @@ impl<'ctx> DoubleExclamationBindingEmitter<'ctx> {
             ),
             value.clone_in(allocator),
             false,
-            false,
-            false,
             &ast,
         );
         let change_property = ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 ast.allocator()
@@ -1698,8 +1671,6 @@ impl<'ctx> DoubleExclamationBindingEmitter<'ctx> {
                 &ast,
             ),
             DoubleDollarBindingEmitter::new(self.context).change_event_arrow(value, allocator),
-            false,
-            false,
             false,
             &ast,
         );
@@ -1716,15 +1687,12 @@ impl<'ctx> DoubleExclamationBindingEmitter<'ctx> {
         value: Expression<'b>,
         allocator: &'b Allocator,
     ) -> ObjectPropertyKind<'b> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let change_name = format!("${property_name}");
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(SPAN, ast.allocator().alloc_str(&change_name), &ast),
             DoubleDollarBindingEmitter::new(self.context).change_event_arrow(value, allocator),
-            false,
-            false,
             false,
             &ast,
         )
@@ -1748,17 +1716,17 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
     ) -> OxcVec<'b, Argument<'b>> {
         let Some(first_expression) = arguments.first().and_then(Argument::as_expression) else {
             return {
-                let b = AstBuilder::new(allocator);
+                let b = DummyAstBuilder::new(allocator);
                 OxcVec::from_iter_in(arguments, &b)
             };
         };
         let Some(value_expression) = self.updated_expression(first_expression, allocator) else {
             return {
-                let b = AstBuilder::new(allocator);
+                let b = DummyAstBuilder::new(allocator);
                 OxcVec::from_iter_in(arguments, &b)
             };
         };
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         if style_attr && arguments.len() >= 2 {
             let mut out = OxcVec::new_in(&allocator);
             out.push(Argument::from(
@@ -1790,11 +1758,10 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
         value: Expression<'b>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let change_target = value.clone_in(allocator);
         let value_property = ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 ast.allocator()
@@ -1803,13 +1770,10 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
             ),
             value,
             false,
-            false,
-            false,
             ast,
         );
         let change_property = ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 ast.allocator()
@@ -1817,8 +1781,6 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
                 ast,
             ),
             self.change_event_arrow(change_target, allocator),
-            false,
-            false,
             false,
             ast,
         );
@@ -1834,7 +1796,7 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
         target: Expression<'b>,
         allocator: &'b Allocator,
     ) -> Expression<'b> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let target = Self::assignment_target_from_expression(target, ast);
         let new_value = Expression::new_identifier(
             SPAN,
@@ -1898,7 +1860,7 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
         expression: &Expression<'_>,
         allocator: &'b Allocator,
     ) -> Option<Expression<'b>> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match expression {
             Expression::Identifier(identifier) => {
                 let name = identifier.name.as_str();
@@ -1948,7 +1910,7 @@ impl<'ctx> DoubleDollarBindingEmitter<'ctx> {
 
     pub(super) fn assignment_target_from_expression<'b>(
         expression: Expression<'b>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
     ) -> AssignmentTarget<'b> {
         match expression {
             Expression::Identifier(identifier) => {
@@ -1975,7 +1937,7 @@ impl ComponentCallStatementEmitter {
     const ANIMATION_ATTRIBUTE: &'static str = "animation";
 
     pub(super) fn create<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         create_method: &str,
         arguments: &[Argument<'_>],
@@ -1996,7 +1958,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn debug_line<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         debug_info: &str,
         pkg_name: Option<&str>,
@@ -2026,7 +1988,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn create_with_child_body<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         create_method: &str,
         child_body: OxcVec<'b, Statement<'b>>,
@@ -2064,7 +2026,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn animation_refs<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         arguments: &[&Argument<'_>],
         context: &BuildContext,
@@ -2082,7 +2044,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn clear_animation<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         context: &BuildContext,
     ) -> Statement<'b> {
         let arguments =
@@ -2106,7 +2068,7 @@ impl ComponentCallStatementEmitter {
     pub(super) fn push_animation_ref_segment<'b>(
         statements: &mut OxcVec<'b, Statement<'b>>,
         segment: &mut OxcVec<'b, Statement<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         arguments: &[&Argument<'_>],
         context: &BuildContext,
         emit_configuration: bool,
@@ -2133,7 +2095,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn argument_refs<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         component_name: &str,
         method_name: &str,
@@ -2148,7 +2110,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn create_refs<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         component_name: &str,
         method_name: &str,
@@ -2162,7 +2124,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn attribute_refs<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         component_name: &str,
         attr_name: &str,
@@ -2202,7 +2164,7 @@ impl ComponentCallStatementEmitter {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn attribute_refs_with_source<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         component_name: &str,
         attr_name: &str,
@@ -2250,7 +2212,7 @@ impl ComponentCallStatementEmitter {
     }
 
     fn append_animatable_runtime_arguments<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         arguments: &mut OxcVec<'b, Argument<'b>>,
         context: &BuildContext,
     ) {
@@ -2271,7 +2233,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn empty<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         method_name: &str,
     ) -> Statement<'b> {
@@ -2279,7 +2241,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn empty_with_source<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         method_name: &str,
         component_span: Span,
@@ -2295,7 +2257,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn gesture_low_priority<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         context: &BuildContext,
     ) -> Statement<'b> {
         let runtime_names = context.runtime_names();
@@ -2326,7 +2288,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn raw_call<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         method_name: &str,
         arguments: OxcVec<'b, Argument<'b>>,
@@ -2335,7 +2297,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn raw_call_with_source<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         method_name: &str,
         arguments: OxcVec<'b, Argument<'b>>,
@@ -2384,7 +2346,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn raw_identifier_call<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         function_name: &str,
         arguments: OxcVec<'b, Argument<'b>>,
     ) -> Statement<'b> {
@@ -2395,7 +2357,7 @@ impl ComponentCallStatementEmitter {
     }
 
     pub(super) fn raw_bound_call<'b>(
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         method_name: &str,
         arguments: OxcVec<'b, Argument<'b>>,

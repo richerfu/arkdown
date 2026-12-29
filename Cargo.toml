@@ -31,9 +31,9 @@ license = "MIT OR Apache-2.0"
 license-file = "LICENSE"
 
 [workspace.dependencies]
-tsrs_api = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
-tsrs_core = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
-tsrs_vfs = { git = "https://github.com/ohos-rs/tsrs.git", rev = "cb952812a6e9f7b8b8dbcc1a67cc61874fc8355e" }
+tsrs_api = { git = "https://github.com/ohos-rs/tsrs.git", rev = "5f00a38392dcb012bb62727131dea34554da62d2" }
+tsrs_core = { git = "https://github.com/ohos-rs/tsrs.git", rev = "5f00a38392dcb012bb62727131dea34554da62d2" }
+tsrs_vfs = { git = "https://github.com/ohos-rs/tsrs.git", rev = "5f00a38392dcb012bb62727131dea34554da62d2" }
 # Workspace crates
 arkdown = { path = "crates/arkdown" }
 arkdown-abc = { path = "crates/arkdown-abc" }
@@ -60,21 +60,21 @@ arkdown-watcher = { path = "crates/arkdown-watcher" }
 hapsigner = { version = "0.2.0", default-features = false }
 
 # Parser — ohos-rs OXC fork with ArkTS/ArkUI support.
-oxc = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776", features = ["full"] }
-oxc_allocator = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_ast = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_parser = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_semantic = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776", features = ["jsdoc"] }
-oxc_span = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_sourcemap = "10.0.0"
-oxc_str = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_ast_visit = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_syntax = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_transformer = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_isolated_declarations = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_codegen = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_diagnostics = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
-oxc_minifier = { git = "https://github.com/ohos-rs/oxc", rev = "1526b2c932d211c25d85dd172018889d0aeda776" }
+oxc = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299", features = ["full"] }
+oxc_allocator = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_ast = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_parser = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_semantic = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299", features = ["jsdoc"] }
+oxc_span = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_sourcemap = "11.0.0"
+oxc_str = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_ast_visit = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_syntax = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_transformer = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_isolated_declarations = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_codegen = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_diagnostics = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
+oxc_minifier = { git = "https://github.com/ohos-rs/oxc", rev = "37a22a93cd6ebe8474829765093cb908f0b9d299" }
 oxc_resolver = "11.24.3"
 
 # Rolldown

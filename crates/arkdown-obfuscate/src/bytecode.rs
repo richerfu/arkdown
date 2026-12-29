@@ -9,15 +9,15 @@ use oxc_ast::ast::{
     ComputedMemberExpression, Decorator, ExportDeclaration, ExportDefaultDeclaration,
     ExportNamedDeclaration, ExportSpecifier, Expression, FormalParameter, FormalParameterRest,
     Function, IdentifierName, IdentifierReference, MethodDefinition, ModuleExportName,
-    ObjectProperty, PropertyDefinition, PropertyKey, StringLiteral, StructElement, StructStatement,
-    TSEnumDeclaration, TSEnumMemberName, TSIndexSignatureName, TSInterfaceDeclaration, TSSignature,
-    TSTypeParameter, VariableDeclaration,
+    ObjectPropertyKind, PropertyDefinition, PropertyKey, StringLiteral, StructElement,
+    StructStatement, TSEnumDeclaration, TSEnumMemberName, TSIndexSignatureName,
+    TSInterfaceDeclaration, TSSignature, TSTypeParameter, VariableDeclaration,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
+use oxc_sourcemap::OwnedSourceMap;
 use oxc_span::{GetSpan, SourceType};
 use rayon::prelude::*;
-use rolldown_sourcemap::OwnedSourceMap;
 use rustc_hash::FxHashSet;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -802,7 +802,7 @@ impl<'source> AtKeepNameCollector<'source> {
             PropertyKey::StaticIdentifier(identifier) => {
                 self.names.properties.insert(identifier.name.to_string());
             }
-            PropertyKey::StringLiteral(literal) => {
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
                 self.names
                     .properties
                     .insert(literal.value.as_str().unwrap_or_default().to_string());
@@ -1089,7 +1089,9 @@ impl ReservedNameAstCollector {
     fn property_key_name<'key>(key: &'key PropertyKey<'_>) -> Option<&'key str> {
         match key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str()),
-            PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                literal.value.as_str()
+            }
             PropertyKey::PrivateIdentifier(identifier) => Some(identifier.name.as_str()),
             _ => None,
         }
@@ -1166,7 +1168,10 @@ impl<'a> Visit<'a> for ReservedNameAstCollector {
     }
 
     fn visit_property_key(&mut self, key: &PropertyKey<'a>) {
-        let is_quoted = matches!(key, PropertyKey::StringLiteral(_));
+        let is_quoted = matches!(
+            key,
+            PropertyKey::StaticStringLiteral(_) | PropertyKey::StringLiteral(_)
+        );
         if self.collect_all_names
             || self.source_kind == ObfuscationSourceKind::SdkApi
             || self.export_depth > 0
@@ -1263,14 +1268,14 @@ impl<'a> Visit<'a> for ReservedNameAstCollector {
         walk::walk_computed_member_expression(self, expression);
     }
 
-    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+    fn visit_object_property_kind(&mut self, property: &ObjectPropertyKind<'a>) {
         if self.keep_object_properties {
-            if let Some(name) = Self::property_key_name(&property.key) {
+            if let Some(name) = property.key().and_then(Self::property_key_name) {
                 self.insert_property_name(name);
                 self.scan.objects.insert(name.to_string());
             }
         }
-        walk::walk_object_property(self, property);
+        walk::walk_object_property_kind(self, property);
     }
 
     fn visit_decorator(&mut self, decorator: &Decorator<'a>) {

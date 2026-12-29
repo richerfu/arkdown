@@ -567,6 +567,26 @@ fn disabled_string_property_obfuscation_preserves_quoted_property_contract() {
 }
 
 #[test]
+fn keep_object_props_includes_methods_and_accessors() {
+    // ApiExtractor.collectObjectProperties visits every named object member.
+    let fixture = NativeArkguardFixture::new();
+    let file = fixture.source_file(
+        "entry/src/main/ets/Index.ets",
+        r#"const obj = { publicMethod() { return 1; }, get "publicGetter"() { return 2; } };
+           obj.publicMethod(); obj.publicGetter; obj.internalField;"#,
+    );
+    let obfuscator = fixture.obfuscator(
+        "-enable-property-obfuscation\n-enable-string-property-obfuscation\n-keep-object-props\n-compact\n",
+    );
+    let output = fixture.run(&obfuscator, vec![file]);
+    let code =
+        fs_err::read_to_string(&output.files[0].output_path).expect("read obfuscated source");
+    assert_eq!(code.matches("publicMethod").count(), 2, "{code}");
+    assert_eq!(code.matches("publicGetter").count(), 2, "{code}");
+    assert!(!code.contains("internalField"), "{code}");
+}
+
+#[test]
 fn source_obfuscation_has_no_node_bridge_artifacts() {
     let fixture = NativeArkguardFixture::new();
     let file = fixture.source_file(

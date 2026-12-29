@@ -163,7 +163,7 @@ impl<'a> HvigorJsonEvaluator<'a> {
                     let ObjectPropertyKind::ObjectProperty(property) = property else {
                         return Err(self.invalid_property(property.span()));
                     };
-                    if property.computed || property.method || property.shorthand {
+                    if property.key.is_computed() || property.shorthand {
                         return Err(self.invalid_property(property.span));
                     }
                     let key = self.property_name(&property.key)?;
@@ -249,10 +249,10 @@ impl<'a> HvigorJsonEvaluator<'a> {
     fn property_name(&self, key: &PropertyKey<'_>) -> Result<String, HvigorJsonParseError> {
         match key {
             PropertyKey::StaticIdentifier(identifier) => Ok(identifier.name.to_string()),
-            PropertyKey::StringLiteral(literal) => {
+            PropertyKey::StaticStringLiteral(literal) => {
                 Ok(literal.value.as_str().unwrap_or_default().to_string())
             }
-            PropertyKey::NumericLiteral(literal) => Ok(Self::number_text(literal.value)),
+            PropertyKey::StaticNumericLiteral(literal) => Ok(Self::number_text(literal.value)),
             _ => Err(HvigorJsonParseError::UnsupportedPropertyName {
                 snippet: self.source_text(key.span()),
             }),

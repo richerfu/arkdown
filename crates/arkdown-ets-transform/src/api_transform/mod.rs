@@ -5,7 +5,7 @@ use oxc_ast::ast::{
     BindingIdentifier, ImportDeclaration, ImportDeclarationSpecifier, ImportOrExportKind,
     ModuleExportName, Statement, StringLiteral,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_semantic::Scoping;
 use oxc_span::{Span, SPAN};
 
@@ -66,7 +66,7 @@ impl KitImportRewriter {
             })
             .collect::<Vec<_>>();
 
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let mut changed = false;
         let mut body = OxcVec::new_in(&allocator);
         let old_body = std::mem::replace(&mut program.body, OxcVec::new_in(&allocator));
@@ -210,7 +210,7 @@ impl KitImportEmitter {
         Self { imports }
     }
 
-    fn statements<'a>(&self, ast: &AstBuilder<'a>) -> OxcVec<'a, Statement<'a>> {
+    fn statements<'a>(&self, ast: &DummyAstBuilder<'a>) -> OxcVec<'a, Statement<'a>> {
         OxcVec::from_iter_in(
             self.imports
                 .iter()
@@ -221,7 +221,7 @@ impl KitImportEmitter {
 
     fn import_statement<'a>(
         &self,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
         import: &KitImportBinding,
     ) -> Statement<'a> {
         let local_name: &'a str = ast.allocator().alloc_str(&import.local_name);

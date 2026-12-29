@@ -3,7 +3,7 @@ use oxc_ast::ast::{
     Argument, Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters,
     FunctionBody, IdentifierName, MemberExpression, Program, Statement,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
@@ -82,7 +82,7 @@ impl<'a, 'program> ViewpuFinalizePass<'a, 'program> {
         has_leading_shim: bool,
         params_interfaces: &[usize],
     ) {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let old_body = std::mem::replace(&mut self.program.body, OxcVec::new_in(&self.allocator));
         let mut final_body = OxcVec::new_in(&self.allocator);
         let mut params = Vec::new();
@@ -143,7 +143,7 @@ impl<'a, 'program> ViewpuFinalizePass<'a, 'program> {
     fn push_local_builder_context(
         &self,
         body: &mut OxcVec<'a, Statement<'a>>,
-        ast: &AstBuilder<'a>,
+        ast: &DummyAstBuilder<'a>,
     ) {
         if self.local_builder_context {
             body.push(LocalBuilderRuntimeEmitter::new().guard_statement(ast));
@@ -207,7 +207,7 @@ impl FinalizeConstructionShim {
         Self
     }
 
-    fn statement<'a>(&self, ast: &AstBuilder<'a>) -> Statement<'a> {
+    fn statement<'a>(&self, ast: &DummyAstBuilder<'a>) -> Statement<'a> {
         let test = Expression::new_unary_expression(
             Span::default(),
             UnaryOperator::LogicalNot,
@@ -231,7 +231,7 @@ impl FinalizeConstructionShim {
         )
     }
 
-    fn finalize_in_viewpu_prototype<'a>(&self, ast: &AstBuilder<'a>) -> Expression<'a> {
+    fn finalize_in_viewpu_prototype<'a>(&self, ast: &DummyAstBuilder<'a>) -> Expression<'a> {
         Expression::new_binary_expression(
             Span::default(),
             Expression::new_string_literal(
@@ -246,7 +246,7 @@ impl FinalizeConstructionShim {
         )
     }
 
-    fn viewpu_prototype_expression<'a>(&self, ast: &AstBuilder<'a>) -> Expression<'a> {
+    fn viewpu_prototype_expression<'a>(&self, ast: &DummyAstBuilder<'a>) -> Expression<'a> {
         let object =
             Expression::new_identifier(Span::default(), GeneratedViewpuName::VIEWPU_BASE, ast);
         Expression::from(MemberExpression::new_static_member_expression(
@@ -258,7 +258,7 @@ impl FinalizeConstructionShim {
         ))
     }
 
-    fn reflect_set_statement<'a>(&self, ast: &AstBuilder<'a>) -> Statement<'a> {
+    fn reflect_set_statement<'a>(&self, ast: &DummyAstBuilder<'a>) -> Statement<'a> {
         let callee = Expression::from(MemberExpression::new_static_member_expression(
             Span::default(),
             Expression::new_identifier(Span::default(), GeneratedViewpuName::REFLECT, ast),
@@ -286,7 +286,7 @@ impl FinalizeConstructionShim {
         )
     }
 
-    fn empty_arrow_function<'a>(&self, ast: &AstBuilder<'a>) -> Expression<'a> {
+    fn empty_arrow_function<'a>(&self, ast: &DummyAstBuilder<'a>) -> Expression<'a> {
         Expression::new_arrow_function_expression(
             Span::default(),
             false,

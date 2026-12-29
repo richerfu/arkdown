@@ -5,12 +5,12 @@ use oxc_allocator::{Allocator, ArenaBox, ArenaVec, CloneIn, FromIn};
 use oxc_ast::ast::{
     AccessorProperty, Argument, ArrayExpression, ArrowFunctionBody, AssignmentExpression,
     AssignmentTarget, BindingPattern, ClassElement, Expression, FormalParameterKind,
-    FormalParameters, FunctionBody, IdentifierName, MemberExpression, MethodDefinition, NumberBase,
+    FormalParameters, FunctionBody, IdentifierName, MemberExpression, MethodDefinition,
     ObjectPropertyKind, Program, PropertyDefinition, PropertyDefinitionType, PropertyKey,
-    PropertyKind, Statement, StaticBlock, TSAccessibility, TSIndexSignature, TSType,
-    TSTypeAnnotation, TSTypeName, VariableDeclarationKind, VariableDeclarator,
+    Statement, StaticBlock, TSAccessibility, TSIndexSignature, TSType, TSTypeAnnotation,
+    TSTypeName, VariableDeclarationKind, VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{Span, SPAN};
 use oxc_str::{Ident, Str};
@@ -139,24 +139,20 @@ impl<'a> GlobalReusePoolPropertyEmitter<'a> {
     }
 
     pub(crate) fn element<'b>(&self, allocator: &'b Allocator) -> ClassElement<'b> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let options = Expression::new_object_expression(
             SPAN,
             ArenaVec::from_iter_in(
                 [
                     ObjectPropertyKind::new_object_property(
                         SPAN,
-                        PropertyKind::Init,
                         PropertyKey::new_static_identifier(SPAN, "reusePool", &ast),
                         self.config.ownership.clone_in(allocator),
-                        false,
-                        false,
                         false,
                         &ast,
                     ),
                     ObjectPropertyKind::new_object_property(
                         SPAN,
-                        PropertyKind::Init,
                         PropertyKey::new_static_identifier(SPAN, "poolAccepts", &ast),
                         Expression::new_array_expression(
                             SPAN,
@@ -171,17 +167,12 @@ impl<'a> GlobalReusePoolPropertyEmitter<'a> {
                             &ast,
                         ),
                         false,
-                        false,
-                        false,
                         &ast,
                     ),
                     ObjectPropertyKind::new_object_property(
                         SPAN,
-                        PropertyKind::Init,
                         PropertyKey::new_static_identifier(SPAN, "owner", &ast),
                         Expression::new_this_expression(SPAN, &ast),
-                        false,
-                        false,
                         false,
                         &ast,
                     ),
@@ -212,7 +203,6 @@ impl<'a> GlobalReusePoolPropertyEmitter<'a> {
             PropertyKey::new_static_identifier(SPAN, "__reusePool__Internal", &ast),
             None,
             Some(initializer),
-            false,
             false,
             false,
             false,
@@ -275,7 +265,7 @@ impl<'a> FieldExpression<'a> {
 /// fields, component methods, and ordinary class/function bodies together.
 pub(super) struct CustomDialogControllerLowerer<'a, 'b> {
     allocator: &'a Allocator,
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
     builder: ViewpuAstBuilder<'a>,
     runtime_names: &'b ArkuiRuntimeNames,
     custom_dialog_components: &'b FxHashSet<String>,
@@ -295,7 +285,7 @@ impl<'a, 'b> CustomDialogControllerLowerer<'a, 'b> {
     ) -> Self {
         Self {
             allocator,
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             builder: ViewpuAstBuilder::new(allocator),
             runtime_names,
             custom_dialog_components,
@@ -533,23 +523,11 @@ impl<'a, 'b> CustomDialogControllerLowerer<'a, 'b> {
                     ),
                     self.object_property(
                         GeneratedViewpuName::SOURCE_LINE,
-                        Expression::new_numeric_literal(
-                            SPAN,
-                            line as f64,
-                            None,
-                            NumberBase::Decimal,
-                            &self.ast,
-                        ),
+                        Expression::new_numeric_literal(SPAN, line as f64, None, &self.ast),
                     ),
                     self.object_property(
                         GeneratedViewpuName::SOURCE_COL,
-                        Expression::new_numeric_literal(
-                            SPAN,
-                            col as f64,
-                            None,
-                            NumberBase::Decimal,
-                            &self.ast,
-                        ),
+                        Expression::new_numeric_literal(SPAN, col as f64, None, &self.ast),
                     ),
                 ],
                 &self.allocator,
@@ -561,15 +539,12 @@ impl<'a, 'b> CustomDialogControllerLowerer<'a, 'b> {
     fn object_property(&self, name: &str, value: Expression<'a>) -> ObjectPropertyKind<'a> {
         ObjectPropertyKind::new_object_property(
             SPAN,
-            PropertyKind::Init,
             PropertyKey::new_static_identifier(
                 SPAN,
                 Ident::from_in(name, self.allocator),
                 &self.ast,
             ),
             value,
-            false,
-            false,
             false,
             &self.ast,
         )
@@ -984,7 +959,7 @@ impl<'a> ViewPuClassEmitter<'a> {
         self,
         allocator: &'b Allocator,
     ) -> Result<oxc_allocator::Vec<'b, oxc_ast::ast::Statement<'b>>, BuildLoweringError> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let interface_statement = self.build_params_interface_statement(&ast, allocator);
         let elements = self.build_class_elements(allocator)?;
         let class_statement = ViewpuMemberAstEmitter::new(allocator)
@@ -1005,7 +980,7 @@ impl<'a> ViewPuClassEmitter<'a> {
     /// Build the `interface Foo_Params { ... }` statement.
     fn build_params_interface_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
     ) -> oxc_ast::ast::Statement<'b> {
         let fields = self
@@ -1569,7 +1544,7 @@ impl<'a> ViewPuClassEmitter<'a> {
         let stmts = method.body.statements(allocator)?;
         let builder = ViewpuAstBuilder::new(allocator);
         if method.kind == BuilderMethodKind::LocalBuilder {
-            let ast = AstBuilder::new(allocator);
+            let ast = DummyAstBuilder::new(allocator);
             let params = builder.clone_formal_parameters(method.params);
             let body = FunctionBody::new(SPAN, ArenaVec::new_in(&ast), stmts, &ast);
             let arrow = Expression::new_arrow_function_expression(

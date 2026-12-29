@@ -7,10 +7,10 @@ use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement,
     ChainExpression, Expression, FormalParameter, FormalParameterKind, FormalParameters,
     FunctionBody, IdentifierName, IfStatement, MemberExpression, ObjectExpression, ObjectProperty,
-    ObjectPropertyKind, PropertyKey, PropertyKind, SpreadElement, Statement,
-    StaticMemberExpression, VariableDeclarationKind, VariableDeclarator,
+    ObjectPropertyKind, PropertyKey, SpreadElement, Statement, StaticMemberExpression,
+    VariableDeclarationKind, VariableDeclarator,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
@@ -399,7 +399,7 @@ impl<'a> ExtendBodyPlan<'a> {
                 expanded.push(attr.with_state_styles(styles, context)?);
             }
         }
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let builder_methods = FxHashSet::default();
         let mut statements = OxcVec::new_in(&allocator);
         LeafAttributeStatementEmitter::new(
@@ -461,7 +461,7 @@ impl<'a, 'ctx> ExtendBodyStatementRewriter<'a, 'ctx> {
                     Statement::new_block_statement(
                         statement.span,
                         statements,
-                        &AstBuilder::new(self.allocator),
+                        &DummyAstBuilder::new(self.allocator),
                     )
                 }),
         )
@@ -813,7 +813,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
     /// Mirrors `process_component_build.ts::processDebug` and `createDebugLineArgs`.
     fn debug_line_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         component_name: &str,
         component_span: Span,
         context: &BuildContext,
@@ -859,7 +859,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         let mut statements = OxcVec::new_in(&allocator);
         let context = self.plan.context();
         if context.inside_page_transition {
-            let ast = AstBuilder::new(allocator);
+            let ast = DummyAstBuilder::new(allocator);
             let create = ComponentCallStatementEmitter::empty(
                 &ast,
                 &context.runtime_names().component_page_transition,
@@ -873,7 +873,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             ));
         }
         if let Some(parameter) = &context.global_builder_parameter {
-            let ast = &AstBuilder::new(allocator);
+            let ast = &DummyAstBuilder::new(allocator);
             let capture_name = format!("__{parameter}__");
             let binding = BindingPattern::new_binding_identifier(
                 SPAN,
@@ -897,7 +897,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         }
         if context.inside_page_transition {
             statements.push(ComponentCallStatementEmitter::empty(
-                &AstBuilder::new(allocator),
+                &DummyAstBuilder::new(allocator),
                 &context.runtime_names().component_page_transition,
                 &context.runtime_names().method_pop,
             ));
@@ -957,7 +957,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             return Ok(());
         };
         statements.push(self.if_retake_statement(
-            &AstBuilder::new(allocator),
+            &DummyAstBuilder::new(allocator),
             allocator,
             retake_id,
             child_statements,
@@ -997,7 +997,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn if_retake_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         retake_id: &Expression<'_>,
         child_statements: OxcVec<'b, Statement<'b>>,
@@ -1112,7 +1112,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             if is_namespace_component {
                 emitter = emitter.with_target(&component.callee);
             }
-            statements.push(emitter.statement(&AstBuilder::new(allocator), allocator));
+            statements.push(emitter.statement(&DummyAstBuilder::new(allocator), allocator));
             return Ok(());
         }
         if self.plan.custom_components.contains(&component_path) || is_namespace_component {
@@ -1201,7 +1201,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                 .push_child_body_component(statements, component, &name, allocator, context);
         }
 
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut creation_stmts = OxcVec::new_in(&allocator);
         creation_stmts.push(ComponentCallStatementEmitter::create(
             ast,
@@ -1237,7 +1237,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             allocator,
         );
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             &name,
             creation_stmts,
         ));
@@ -1266,7 +1266,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<(), BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut child_body = OxcVec::new_in(&allocator);
         for child in &component.children {
             self.push_child(&mut child_body, child, allocator, context)?;
@@ -1297,7 +1297,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             allocator,
         );
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             name,
             creation_stmts,
         ));
@@ -1357,7 +1357,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<(), BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let component_kind = context.component_kind(name);
         let children_in_create =
             component_kind == ArkuiRuntimeComponentKind::NavDestination && component.has_children;
@@ -1407,7 +1407,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             allocator,
         );
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             name,
             creation_stmts,
         ));
@@ -1524,7 +1524,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             }
             return Ok(());
         }
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut creation_stmts = OxcVec::new_in(&allocator);
         let component_kind = context.component_kind(&lc.name);
         creation_stmts.push(ComponentCallStatementEmitter::create_refs(
@@ -1559,7 +1559,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             allocator,
         );
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             &lc.name,
             creation_stmts,
         ));
@@ -1580,7 +1580,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<bool, BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let Some(repeat_expression) = self.repeat_call_expression(call, allocator, context)? else {
             return Ok(false);
         };
@@ -1613,7 +1613,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             ast,
         );
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             &context.runtime_names().component_repeat,
             OxcVec::from_value_in(
                 Statement::new_expression_statement(SPAN, render_call, ast),
@@ -1629,7 +1629,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<Option<Expression<'b>>, BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         match expression {
             Expression::ParenthesizedExpression(parenthesized) => self
                 .repeat_expression(&parenthesized.expression, allocator, context)
@@ -1651,7 +1651,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<Option<Expression<'b>>, BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         if self.is_repeat_base_call(call, context) {
             let mut arguments = OxcVec::new_in(&allocator);
             for argument in &call.arguments {
@@ -1717,7 +1717,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<OxcVec<'b, Argument<'b>>, BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut arguments = OxcVec::new_in(&allocator);
         for (index, argument) in call.arguments.iter().enumerate() {
             let should_lower_arrow = method_name == context.runtime_names().repeat_each
@@ -1753,7 +1753,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<Expression<'b>, BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut statements = OxcVec::new_in(&allocator);
         let repeat_context = context.clone().with_inside_repeat();
         self.push_lazy_arrow_body(&mut statements, arrow, allocator, &repeat_context)?;
@@ -1877,7 +1877,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
         let item_param = item_gen.params.items.first();
         let index_param = item_gen.params.items.get(1);
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut item_body = OxcVec::new_in(&allocator);
         if let Some(item_param) = item_param {
             item_body.push(IterationAstStatement::item_binding_declaration(
@@ -1938,7 +1938,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             key,
         ));
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             &context.runtime_names().component_for_each,
             observe_body,
         ));
@@ -1987,7 +1987,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
             return Err(BuildLoweringError::UnsupportedChild);
         };
 
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         // SDK process_component_build.js scopes every generated LazyForEach
         // declaration in its own block. Besides preventing generated names
         // from leaking into sibling lowering output, that lexical scope is
@@ -2065,7 +2065,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<(), BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let resolved_attrs = self.component_chain_attributes(component, context)?;
         let mut block_body = OxcVec::new_in(&allocator);
         block_body.push(IterationAstStatement::lazy_list_item_creation(
@@ -2148,7 +2148,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<(), BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut item_creation_body = OxcVec::new_in(&allocator);
         item_creation_body.push(IterationAstStatement::observed_item_create(
             ast,
@@ -2285,7 +2285,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                     &call.arguments,
                     context,
                 )
-                .statement(&AstBuilder::new(allocator), allocator),
+                .statement(&DummyAstBuilder::new(allocator), allocator),
             );
             return true;
         }
@@ -2303,7 +2303,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                         context,
                     )
                     .with_target(&call.callee)
-                    .statement(&AstBuilder::new(allocator), allocator),
+                    .statement(&DummyAstBuilder::new(allocator), allocator),
                 );
                 return true;
             }
@@ -2320,7 +2320,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                         &call.arguments,
                         context,
                     )
-                    .statement(&AstBuilder::new(allocator), allocator),
+                    .statement(&DummyAstBuilder::new(allocator), allocator),
                 );
                 return true;
             }
@@ -2356,7 +2356,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         statements.push(
             BuilderMethodCallEmitter::new(receiver, &name, &call.arguments, context)
                 .with_target(&call.callee)
-                .optional_statement(&AstBuilder::new(allocator), allocator),
+                .optional_statement(&DummyAstBuilder::new(allocator), allocator),
         );
         true
     }
@@ -2374,7 +2374,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         }
         let expression = emitter.expression(allocator);
         statements.push({
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             Statement::new_expression_statement(SPAN, expression, &b)
         });
         true
@@ -2398,14 +2398,14 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         };
         emitter.rewrite(cloned_call, allocator);
         let cloned_chain = {
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             ArenaBox::new_in(cloned_chain, &b)
         };
         let expression = BuildArgumentEmitter::new()
             .with_context(context)
             .owned_expression_with_allocator(Expression::ChainExpression(cloned_chain), allocator);
         statements.push({
-            let b = AstBuilder::new(allocator);
+            let b = DummyAstBuilder::new(allocator);
             Statement::new_expression_statement(SPAN, expression, &b)
         });
         true
@@ -2418,7 +2418,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         allocator: &'b Allocator,
         context: &BuildContext,
     ) -> Result<(), BuildLoweringError> {
-        let ast = &AstBuilder::new(allocator);
+        let ast = &DummyAstBuilder::new(allocator);
         let mut observe_stmts = OxcVec::new_in(&allocator);
         observe_stmts.push(ComponentCallStatementEmitter::empty(
             ast,
@@ -2427,7 +2427,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
         ));
         observe_stmts.push(self.if_chain_statement(ast, allocator, statement, context, 0)?);
         statements.push(context.observe_component_creation(
-            AstBuilder::new(allocator),
+            DummyAstBuilder::new(allocator),
             &context.runtime_names().component_if,
             observe_stmts,
         ));
@@ -2441,7 +2441,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn if_chain_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         statement: &IfStatement<'_>,
         context: &BuildContext,
@@ -2485,7 +2485,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn if_branch_update_block<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         source_statement: &Statement<'_>,
         context: &BuildContext,
@@ -2505,7 +2505,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn empty_if_branch_update_block<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         branch_index: usize,
         context: &BuildContext,
     ) -> Statement<'b> {
@@ -2532,7 +2532,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn if_else_branch_update_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         branch_index: usize,
         body_stmts: OxcVec<'b, Statement<'b>>,
         context: &BuildContext,
@@ -2578,7 +2578,6 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
                         SPAN,
                         branch_index as f64,
                         None,
-                        oxc_ast::ast::NumberBase::Decimal,
                         ast,
                     )),
                     Argument::from(arrow),
@@ -2593,7 +2592,7 @@ impl<'a, 'plan> BuildBodyAstLowerer<'a, 'plan> {
 
     fn view_context_expression<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         context: &BuildContext,
     ) -> Expression<'b> {
         if !context.use_parent_context {
@@ -2882,7 +2881,7 @@ impl BuildContext {
 
     fn observe_component_creation<'a>(
         &self,
-        ast: AstBuilder<'a>,
+        ast: DummyAstBuilder<'a>,
         component_name: &str,
         body_stmts: OxcVec<'a, Statement<'a>>,
     ) -> Statement<'a> {
@@ -3038,7 +3037,7 @@ impl<'a> GestureChain<'a> {
     fn push_sequence_statements<'b>(
         &self,
         stmts: &mut OxcVec<'b, Statement<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         context: &BuildContext,
     ) {
@@ -3056,7 +3055,7 @@ impl<'a> GestureChain<'a> {
     fn push_node_statements<'b>(
         &self,
         stmts: &mut OxcVec<'b, Statement<'b>>,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         allocator: &'b Allocator,
         context: &BuildContext,
     ) {

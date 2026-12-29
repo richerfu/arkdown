@@ -3,7 +3,7 @@ use oxc_ast::ast::{
     CallExpression, ClassElement, Expression, IdentifierName, MemberExpression, MethodDefinition,
     NewExpression, Program, TSType, TSTypeName,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_str::Str;
 use oxc_syntax::scope::ScopeFlags;
@@ -54,7 +54,7 @@ impl<'a> GlobalContextCallRewriter<'a> {
         method: &MethodDefinition<'_>,
         retain_decorators: bool,
     ) -> ClassElement<'a> {
-        let ast = AstBuilder::new(self.allocator);
+        let ast = DummyAstBuilder::new(self.allocator);
         let mut method = method.clone_in(self.allocator);
         let mut rewrite = GlobalContextCallMutator::new(self.allocator);
         rewrite.visit_function(&mut method.value, ScopeFlags::Function);
@@ -162,7 +162,7 @@ impl GlobalContextCallRewrite {
         callee_name: &str,
     ) -> Expression<'a> {
         debug_assert!(self.is_target_callee(callee_name));
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let object = Expression::new_identifier(oxc_span::SPAN, Self::CONTEXT, &ast);
         let callee_name = oxc_str::Ident::from_in(callee_name, allocator);
         let property = IdentifierName::new(oxc_span::SPAN, callee_name, &ast);
@@ -350,7 +350,7 @@ struct EsObjectTypeMutator<'a> {
 impl<'a> VisitMut<'a> for EsObjectTypeMutator<'a> {
     fn visit_ts_type(&mut self, ty: &mut TSType<'a>) {
         if EsObjectTypeRewrite::new().is_target(ty) {
-            *ty = TSType::new_ts_any_keyword(oxc_span::SPAN, &AstBuilder::new(self.allocator));
+            *ty = TSType::new_ts_any_keyword(oxc_span::SPAN, &DummyAstBuilder::new(self.allocator));
             self.changed = true;
             return;
         }

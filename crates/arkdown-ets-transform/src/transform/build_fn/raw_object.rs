@@ -2,7 +2,7 @@ use oxc_allocator::{Allocator, CloneIn, GetAllocator, TakeIn, Vec as OxcVec};
 use oxc_ast::ast::{
     Argument, CallExpression, ChainElement, Expression, IdentifierName, MemberExpression,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_span::SPAN;
 
@@ -242,7 +242,7 @@ impl<'alloc, 'ctx> RawObjectCallEmitter<'alloc, 'ctx> {
     }
 
     fn wrap(&self, expression: Expression<'alloc>) -> Expression<'alloc> {
-        let ast = &AstBuilder::new(self.allocator);
+        let ast = &DummyAstBuilder::new(self.allocator);
         let runtime_names = self.context.runtime_names();
         let observed_object = Expression::new_identifier(
             SPAN,

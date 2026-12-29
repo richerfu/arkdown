@@ -14,10 +14,10 @@ use oxc_ast::{
         ExportNamedDeclaration, Expression, FormalParameter, FormalParameterRest, Function,
         IdentifierName, IdentifierReference, ImportDeclaration, ImportExpression,
         LazyImportDeclaration, MethodDefinition, MethodDefinitionKind, ModuleExportName,
-        ObjectProperty, PrivateFieldExpression, Program, PropertyDefinition, PropertyKey,
-        Statement, StaticMemberExpression, StringLiteral, TSEnumDeclaration, TSEnumMemberName,
-        TSInterfaceDeclaration, TSMethodSignature, TSPropertySignature, VariableDeclaration,
-        VariableDeclarator,
+        ObjectProperty, ObjectPropertyKind, PrivateFieldExpression, Program, PropertyDefinition,
+        PropertyKey, Statement, StaticMemberExpression, StringLiteral, TSEnumDeclaration,
+        TSEnumMemberName, TSInterfaceDeclaration, TSMethodSignature, TSPropertySignature,
+        VariableDeclaration, VariableDeclarator,
     },
     AstKind,
 };
@@ -25,12 +25,12 @@ use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_codegen::{Codegen, CodegenOptions, CommentOptions, IndentChar};
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilder};
+use oxc_sourcemap::{OwnedSourceMap, SourceMapBuilder};
 use oxc_span::{GetSpan, SourceType, Span};
 use oxc_str::{Ident, Str};
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
-use rolldown_sourcemap::{OwnedSourceMap, SourceMapBuilder};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 
@@ -1471,7 +1471,9 @@ impl ArkguardScopeLocations {
             {
                 Self::property_key_name(&method.key).map(str::to_string)
             }
-            AstKind::ObjectProperty(property) if property.method => {
+            AstKind::ObjectMethodProperty(property)
+                if property.kind == oxc_ast::ast::ObjectMethodKind::Method =>
+            {
                 Self::property_key_name(&property.key).map(str::to_string)
             }
             _ => Self::assigned_function_name(nodes, node_id),
@@ -1493,6 +1495,7 @@ impl ArkguardScopeLocations {
             if matches!(
                 kind,
                 AstKind::ObjectProperty(_)
+                    | AstKind::ObjectMethodProperty(_)
                     | AstKind::MethodDefinition(_)
                     | AstKind::ExpressionStatement(_)
                     | AstKind::Program(_)
@@ -1509,7 +1512,9 @@ impl ArkguardScopeLocations {
     fn property_key_name<'key>(key: &'key PropertyKey<'_>) -> Option<&'key str> {
         match key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str()),
-            PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                literal.value.as_str()
+            }
             PropertyKey::PrivateIdentifier(identifier) => Some(identifier.name.as_str()),
             _ => None,
         }
@@ -2288,21 +2293,23 @@ impl ObjectPropertyKeepCollector {
 }
 
 impl<'a> Visit<'a> for ObjectPropertyKeepCollector {
-    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        match &property.key {
-            PropertyKey::StaticIdentifier(identifier) => {
-                self.names.insert(identifier.name.to_string());
+    fn visit_object_property_kind(&mut self, property: &ObjectPropertyKind<'a>) {
+        if let Some(key) = property.key() {
+            match key {
+                PropertyKey::StaticIdentifier(identifier) => {
+                    self.names.insert(identifier.name.to_string());
+                }
+                PropertyKey::PrivateIdentifier(identifier) => {
+                    self.names.insert(identifier.name.to_string());
+                }
+                PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                    self.names
+                        .insert(literal.value.as_str().unwrap_or_default().to_string());
+                }
+                _ => {}
             }
-            PropertyKey::PrivateIdentifier(identifier) => {
-                self.names.insert(identifier.name.to_string());
-            }
-            PropertyKey::StringLiteral(literal) => {
-                self.names
-                    .insert(literal.value.as_str().unwrap_or_default().to_string());
-            }
-            _ => {}
         }
-        walk::walk_object_property(self, property);
+        walk::walk_object_property_kind(self, property);
     }
 }
 
@@ -2417,7 +2424,9 @@ impl PropertyNameCollector {
         match key {
             PropertyKey::StaticIdentifier(identifier) => self.insert(identifier.name.as_str()),
             PropertyKey::PrivateIdentifier(identifier) => self.insert(identifier.name.as_str()),
-            PropertyKey::StringLiteral(literal) if self.include_strings => {
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal)
+                if self.include_strings =>
+            {
                 self.insert(literal.value.as_str().unwrap_or_default());
             }
             _ => {}
@@ -2572,7 +2581,9 @@ impl<'a> VisitMut<'a> for NativeArkguardAstTransform<'a, '_> {
     fn visit_object_property(&mut self, property: &mut ObjectProperty<'a>) {
         let original = match &property.key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-            PropertyKey::StringLiteral(literal) if self.rename_strings => {
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal)
+                if self.rename_strings =>
+            {
                 Some(literal.value.as_str().unwrap_or_default().to_string())
             }
             _ => None,
@@ -2595,7 +2606,9 @@ impl<'a> VisitMut<'a> for NativeArkguardAstTransform<'a, '_> {
                     identifier.span = Span::default();
                 }
             }
-            PropertyKey::StringLiteral(literal) if self.rename_strings => {
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal)
+                if self.rename_strings =>
+            {
                 self.rename_string(literal);
             }
             _ => walk_mut::walk_property_key(self, key),
@@ -2920,7 +2933,9 @@ impl<'rules> DeclarationCommentTargetCollector<'rules> {
     fn keep_key(&mut self, start: u32, key: &PropertyKey<'_>) {
         let name = match key {
             PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str()),
-            PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                literal.value.as_str()
+            }
             PropertyKey::PrivateIdentifier(identifier) => Some(identifier.name.as_str()),
             _ => None,
         };

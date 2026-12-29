@@ -3,7 +3,7 @@ use oxc_ast::ast::{
     Argument, ArrowFunctionBody, Expression, FormalParameters, IdentifierName, MemberExpression,
     Statement, TSTypeAnnotation,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_span::SPAN;
 
 use crate::transform::build_fn::{BuildBodyInfo, BuildLoweringError};
@@ -153,7 +153,7 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
         &self,
         allocator: &'output Allocator,
     ) -> OxcVec<'output, Statement<'output>> {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let attributes = OxcVec::from_iter_in(
             self.body_statements
                 .iter()
@@ -203,7 +203,7 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
 
     fn update_callback<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         attributes: &OxcVec<'b, Statement<'b>>,
     ) -> Expression<'b> {
         let allocator = ast.allocator();
@@ -266,7 +266,10 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
         Expression::new_arrow_function_expression(SPAN, false, None, params, None, body, ast)
     }
 
-    fn named_parameter_expressions<'b>(&self, ast: &AstBuilder<'b>) -> OxcVec<'b, Expression<'b>> {
+    fn named_parameter_expressions<'b>(
+        &self,
+        ast: &DummyAstBuilder<'b>,
+    ) -> OxcVec<'b, Expression<'b>> {
         OxcVec::from_iter_in(
             self.params.items.iter().filter_map(|parameter| {
                 parameter
@@ -286,7 +289,7 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
 
     fn component_call_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         method: &str,
         arguments: OxcVec<'b, Expression<'b>>,
     ) -> Statement<'b> {
@@ -295,7 +298,7 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
 
     fn runtime_call_statement<'b>(
         &self,
-        ast: &AstBuilder<'b>,
+        ast: &DummyAstBuilder<'b>,
         receiver: &str,
         method: &str,
         arguments: OxcVec<'b, Expression<'b>>,
@@ -318,7 +321,7 @@ impl<'source, 'output> AnimatableExtendEmitter<'source, 'output> {
         Statement::new_expression_statement(SPAN, call, ast)
     }
 
-    fn string_expression<'b>(&self, ast: &AstBuilder<'b>, value: &str) -> Expression<'b> {
+    fn string_expression<'b>(&self, ast: &DummyAstBuilder<'b>, value: &str) -> Expression<'b> {
         Expression::new_string_literal(SPAN, ast.allocator().alloc_str(value), None, ast)
     }
 }

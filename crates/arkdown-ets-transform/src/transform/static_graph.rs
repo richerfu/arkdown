@@ -6,7 +6,7 @@ use oxc_ast::ast::{
     Expression, ImportExpression, ImportOrExportKind, LazyImportDeclaration, Program, Statement,
     StringLiteral,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, Visit};
 use oxc_codegen::Codegen;
 use oxc_parser::Parser;
@@ -34,7 +34,7 @@ impl StaticArktsGraphProjection {
     }
 
     pub(super) fn project(&self, allocator: &Allocator) -> String {
-        let ast = AstBuilder::new(allocator);
+        let ast = DummyAstBuilder::new(allocator);
         let marker = Parser::new(allocator, "export {};", SourceType::ts())
             .parse()
             .program

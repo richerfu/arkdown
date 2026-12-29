@@ -22,7 +22,7 @@ use oxc_ast::ast::{
     StaticMemberExpression, TSNamespaceDeclaration, TSNamespaceDeclarationBody,
     VariableDeclaration, VariableDeclarationKind,
 };
-use oxc_ast::builder::AstBuilder;
+use oxc_ast::builder::DummyAstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
@@ -30,7 +30,6 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::{SourceType, SPAN};
 use oxc_str::{Ident, Str};
 use oxc_syntax::{
-    number::NumberBase,
     operator::{AssignmentOperator, LogicalOperator, UnaryOperator},
     symbol::SymbolId,
 };
@@ -262,7 +261,7 @@ impl<'a> TypeScriptJavascriptEmitter<'a> {
 /// `@oxc-project/runtime`, and the CompileArkTS cache must be self-contained.
 struct TypeScriptDecoratorHelperCanonicalizer<'a> {
     allocator: &'a Allocator,
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
 }
 
 impl<'a> TypeScriptDecoratorHelperCanonicalizer<'a> {
@@ -282,7 +281,7 @@ impl<'a> TypeScriptDecoratorHelperCanonicalizer<'a> {
     fn new(allocator: &'a Allocator) -> Self {
         Self {
             allocator,
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
         }
     }
 
@@ -397,13 +396,13 @@ impl TypeScriptDecoratorHelper {
 }
 
 struct TypeScriptDecoratorHelperReferenceRewriter<'a, 'aliases, 'builder> {
-    ast: &'builder AstBuilder<'a>,
+    ast: &'builder DummyAstBuilder<'a>,
     aliases: &'aliases FxHashMap<String, &'static str>,
 }
 
 impl<'a, 'aliases, 'builder> TypeScriptDecoratorHelperReferenceRewriter<'a, 'aliases, 'builder> {
     fn new(
-        ast: &'builder AstBuilder<'a>,
+        ast: &'builder DummyAstBuilder<'a>,
         aliases: &'aliases FxHashMap<String, &'static str>,
     ) -> Self {
         Self { ast, aliases }
@@ -425,13 +424,13 @@ impl<'a> VisitMut<'a> for TypeScriptDecoratorHelperReferenceRewriter<'a, '_, '_>
 /// The pass deliberately recognizes only OXC's synthesized enum-IIFE and
 /// class-static-alias shapes, so ordinary user-written code is untouched.
 struct TypeScriptEmitParityCanonicalizer<'a> {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
 }
 
 impl<'a> TypeScriptEmitParityCanonicalizer<'a> {
     fn new(allocator: &'a Allocator) -> Self {
         Self {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
         }
     }
 
@@ -852,11 +851,11 @@ impl<'a> TypeScriptEmitParityCanonicalizer<'a> {
 /// span and rest parameter are synthetic are eligible, so authored rest
 /// parameters retain their original semantics.
 struct TypeScriptSynthesizedConstructorCanonicalizer<'a, 'builder> {
-    ast: &'builder AstBuilder<'a>,
+    ast: &'builder DummyAstBuilder<'a>,
 }
 
 impl<'a, 'builder> TypeScriptSynthesizedConstructorCanonicalizer<'a, 'builder> {
-    fn new(ast: &'builder AstBuilder<'a>) -> Self {
+    fn new(ast: &'builder DummyAstBuilder<'a>) -> Self {
         Self { ast }
     }
 
@@ -909,18 +908,21 @@ impl<'a> VisitMut<'a> for TypeScriptSynthesizedConstructorCanonicalizer<'a, '_> 
 }
 
 struct OxcClassStaticAliasReferenceRewriter<'ast, 'aliases, 'class, 'builder> {
-    ast: &'builder AstBuilder<'ast>,
+    ast: &'builder DummyAstBuilder<'ast>,
     aliases: &'aliases FxHashMap<String, String>,
     class_name: &'class str,
 }
 
 struct OxcDecoratedClassAliasRewriter<'ast, 'aliases, 'builder> {
-    ast: &'builder AstBuilder<'ast>,
+    ast: &'builder DummyAstBuilder<'ast>,
     aliases: &'aliases FxHashMap<String, String>,
 }
 
 impl<'ast, 'aliases, 'builder> OxcDecoratedClassAliasRewriter<'ast, 'aliases, 'builder> {
-    fn new(ast: &'builder AstBuilder<'ast>, aliases: &'aliases FxHashMap<String, String>) -> Self {
+    fn new(
+        ast: &'builder DummyAstBuilder<'ast>,
+        aliases: &'aliases FxHashMap<String, String>,
+    ) -> Self {
         Self { ast, aliases }
     }
 }
@@ -948,7 +950,7 @@ impl<'ast, 'aliases, 'class, 'builder>
     OxcClassStaticAliasReferenceRewriter<'ast, 'aliases, 'class, 'builder>
 {
     fn new(
-        ast: &'builder AstBuilder<'ast>,
+        ast: &'builder DummyAstBuilder<'ast>,
         aliases: &'aliases FxHashMap<String, String>,
         class_name: &'class str,
     ) -> Self {
@@ -1126,7 +1128,7 @@ impl TypeScriptEnumValueRewriter {
         }
 
         let mut visitor = LocalEnumValueMutator {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             scoping,
             enums,
             current_enum: None,
@@ -1181,7 +1183,7 @@ impl<'ast> Visit<'ast> for LocalEnumValueCollector<'_> {
 }
 
 struct LocalEnumValueMutator<'ast, 'scope> {
-    ast: AstBuilder<'ast>,
+    ast: DummyAstBuilder<'ast>,
     scoping: &'scope oxc_semantic::Scoping,
     enums: FxHashMap<SymbolId, LocalEnumValues>,
     current_enum: Option<SymbolId>,
@@ -1325,7 +1327,7 @@ impl<'a> ImportedConstEnumRewriter<'a> {
         }
 
         let mut visitor = ConstEnumInlineMutator {
-            ast: AstBuilder::new(allocator),
+            ast: DummyAstBuilder::new(allocator),
             imports,
             in_enum_initializer: false,
             changed: false,
@@ -1978,7 +1980,7 @@ impl<'a> ConstEnumAstMemberCollector<'a> {
 }
 
 struct ConstEnumInlineMutator<'a> {
-    ast: AstBuilder<'a>,
+    ast: DummyAstBuilder<'a>,
     imports: FxHashMap<String, ConstEnumImport>,
     in_enum_initializer: bool,
     changed: bool,
@@ -2070,19 +2072,9 @@ impl<'a> ConstEnumValueEmitter<'a> {
         Self { value }
     }
 
-    fn expression<'b>(&self, ast: &AstBuilder<'b>) -> Expression<'b> {
+    fn expression<'b>(&self, ast: &DummyAstBuilder<'b>) -> Expression<'b> {
         match self.value {
-            EnumValue::Number(number) => Expression::new_numeric_literal(
-                SPAN,
-                *number,
-                None,
-                if number.fract() == 0.0 {
-                    NumberBase::Decimal
-                } else {
-                    NumberBase::Float
-                },
-                ast,
-            ),
+            EnumValue::Number(number) => Expression::new_numeric_literal(SPAN, *number, None, ast),
             EnumValue::String(text) => {
                 Expression::new_string_literal(SPAN, Str::from_str_in(text, ast), None, ast)
             }
