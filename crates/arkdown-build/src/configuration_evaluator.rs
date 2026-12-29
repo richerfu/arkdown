@@ -49,7 +49,10 @@ pub struct ConfigurationEvaluationRequest {
     pub target_name: String,
     pub product: Option<String>,
     pub module: Option<String>,
+    pub requested_module_filter: Option<String>,
+    pub requested_build_target_name: Option<String>,
     pub node_executable: PathBuf,
+    pub hvigor_user_home: Option<PathBuf>,
     pub hvigor_cache_dir: Option<PathBuf>,
     pub extra_params: BTreeMap<String, String>,
     pub debug_line: bool,
@@ -133,7 +136,10 @@ impl ConfigurationEvaluationRequest {
             target_name: request.target.clone(),
             product: request.product.clone(),
             module: None,
+            requested_module_filter: request.module.clone(),
+            requested_build_target_name: request.build_target_name.clone(),
             node_executable: request.resolved_node_executable(),
+            hvigor_user_home: None,
             hvigor_cache_dir: request.hvigor_cache_dir.clone(),
             extra_params,
             debug_line: request.debug_line,
@@ -173,7 +179,10 @@ impl ConfigurationEvaluationRequest {
             target_name: request.target.clone(),
             product: request.product.clone(),
             module: None,
+            requested_module_filter: request.module.clone(),
+            requested_build_target_name: request.build_target_name.clone(),
             node_executable: request.resolved_node_executable(),
+            hvigor_user_home: None,
             hvigor_cache_dir: None,
             extra_params,
             debug_line: false,
@@ -357,7 +366,12 @@ impl ProjectConfigurationEvaluator {
             self.request.action,
         );
         let module_build_root_name = Self::module_build_root_name(&self.request.target);
-        let hvigor_user_home = HvigorPropertiesLoader::user_home_dir().unwrap_or_default();
+        let hvigor_user_home = self
+            .request
+            .hvigor_user_home
+            .clone()
+            .or_else(HvigorPropertiesLoader::user_home_dir)
+            .unwrap_or_default();
         let hvigor_cache_dir = self
             .request
             .hvigor_cache_dir
@@ -370,6 +384,12 @@ impl ProjectConfigurationEvaluator {
             project_name,
             build_mode: self.request.mode.as_str().to_string(),
             selected_product_name: self.request.product.clone(),
+            requested_module_filter: self
+                .request
+                .requested_module_filter
+                .clone()
+                .or_else(|| self.request.module.clone()),
+            requested_build_target_name: self.request.requested_build_target_name.clone(),
             command_entry_tasks,
             module_build_root_name: module_build_root_name.to_string(),
             hvigor_user_home,
@@ -484,6 +504,7 @@ impl ProjectConfigurationEvaluator {
             script_files,
             script_fingerprints,
             env_reads: response.env_reads,
+            env_writes: response.env_writes,
         };
 
         EvaluatedProjectModel::resolve(
@@ -899,6 +920,7 @@ impl ProjectConfigurationEvaluator {
         let empty_details = || HostSdkDetails {
             is_ohos,
             sdk_dir: PathBuf::new(),
+            ets_loader_path: None,
             sdk_version: String::new(),
             ets_component_version: String::new(),
             ets_component_release_type: "Release".to_string(),
@@ -906,10 +928,11 @@ impl ProjectConfigurationEvaluator {
 
         match discover_sdk_with_selection(selection) {
             Ok(sdk) => {
+                let ets_loader_path = sdk.ets_loader_path.clone();
                 let inventory = HvigorSdkDetailsInventory::new(HvigorSdkDetailsRequest {
                     project_root: raw.project_root.clone(),
                     sdk_path: None,
-                    ets_loader_path: Some(sdk.ets_loader_path.clone()),
+                    ets_loader_path: Some(ets_loader_path.clone()),
                     is_ohos,
                     requested_api: sdk.compile_api_version,
                 })
@@ -939,6 +962,7 @@ impl ProjectConfigurationEvaluator {
                             HostSdkDetails {
                                 is_ohos,
                                 sdk_dir: snapshot.sdk_dir,
+                                ets_loader_path: Some(ets_loader_path),
                                 sdk_version,
                                 ets_component_version,
                                 ets_component_release_type,
@@ -1148,6 +1172,7 @@ struct HostStartParams {
 struct HostSdkDetails {
     is_ohos: bool,
     sdk_dir: PathBuf,
+    ets_loader_path: Option<PathBuf>,
     sdk_version: String,
     ets_component_version: String,
     ets_component_release_type: String,
@@ -1160,6 +1185,8 @@ struct HostEvaluationInput {
     project_name: String,
     build_mode: String,
     selected_product_name: Option<String>,
+    requested_module_filter: Option<String>,
+    requested_build_target_name: Option<String>,
     command_entry_tasks: Vec<String>,
     module_build_root_name: String,
     hvigor_user_home: PathBuf,
@@ -1246,6 +1273,8 @@ struct HostEvaluationResponse {
     script_files: Vec<PathBuf>,
     #[serde(default)]
     env_reads: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    env_writes: BTreeMap<String, Option<String>>,
     #[serde(default)]
     logs: Vec<HostLogEntry>,
 }

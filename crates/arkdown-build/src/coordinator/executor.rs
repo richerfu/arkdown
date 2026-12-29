@@ -236,7 +236,8 @@ impl BuildCoordinator {
             )
             .with_build_mode(args.mode.clone())
             .with_sdk_toolchain(native_sdk_toolchain.clone())
-            .with_binxo_config(hwasan_config, binxo_config);
+            .with_binxo_config(hwasan_config, binxo_config)
+            .with_extra_env(Arc::clone(&session.evaluated_env_writes));
 
         let native_dependency_plan = NativeDependencyStagePlanBuilder::new(config, session, args)
             .build(&build_modules, &build_module_configs)?;

@@ -17,6 +17,17 @@ const origPromisesReadFile =
     ? fs.promises.readFile.bind(fs.promises)
     : null
 const origWriteFileSync = fs.writeFileSync.bind(fs)
+const origWriteFile = fs.writeFile.bind(fs)
+const origPromisesWriteFile =
+  fs.promises && typeof fs.promises.writeFile === 'function'
+    ? fs.promises.writeFile.bind(fs.promises)
+    : null
+const origAppendFileSync = fs.appendFileSync.bind(fs)
+const origAppendFile = fs.appendFile.bind(fs)
+const origPromisesAppendFile =
+  fs.promises && typeof fs.promises.appendFile === 'function'
+    ? fs.promises.appendFile.bind(fs.promises)
+    : null
 const origStderrWrite = process.stderr.write.bind(process.stderr)
 const origLoad = Module._load
 const origResolveFilename = Module._resolveFilename
@@ -25,7 +36,9 @@ const input = JSON.parse(origReadFileSync(inputPath, 'utf8'))
 
 const logs = []
 const trackedFiles = new Set()
+const writtenFiles = new Set()
 const envReads = Object.create(null)
+const envWrites = Object.create(null)
 let trackingActive = false
 
 function pushLog(level, tag, message) {
@@ -62,6 +75,15 @@ function normalizePathKey(p) {
   return path.normalize(path.resolve(p))
 }
 
+function tryRealpathKey(p) {
+  try {
+    const resolved = fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p)
+    return path.normalize(resolved)
+  } catch {
+    return normalizePathKey(p)
+  }
+}
+
 function stripLastExtension(filePath) {
   const resolved = path.resolve(filePath)
   const sepIdx = Math.max(resolved.lastIndexOf('/'), resolved.lastIndexOf('\\'))
@@ -75,13 +97,106 @@ function stripLastExtension(filePath) {
 function recordTrackedFile(filePath) {
   if (!trackingActive || typeof filePath !== 'string' || !filePath) return
   try {
-    const resolved = path.resolve(filePath)
+    const resolved = normalizePathKey(filePath)
+    if (writtenFiles.has(resolved)) return
     if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
       trackedFiles.add(resolved)
     }
   } catch {
     // ignore invalid/unreadable paths
   }
+}
+
+function recordWrittenFile(filePath) {
+  if (!trackingActive || typeof filePath !== 'string' || !filePath) return
+  try {
+    const resolved = normalizePathKey(filePath)
+    writtenFiles.add(resolved)
+    trackedFiles.delete(resolved)
+    const real = tryRealpathKey(resolved)
+    if (real !== resolved) {
+      writtenFiles.add(real)
+      trackedFiles.delete(real)
+    }
+  } catch {
+    // ignore invalid paths
+  }
+}
+
+function isPathInsideDir(filePath, dirPath) {
+  const isWin = process.platform === 'win32'
+  const fileKey = isWin ? filePath.toLowerCase() : filePath
+  let dirKey = isWin ? dirPath.toLowerCase() : dirPath
+  if (dirKey.length > 1 && dirKey.endsWith(path.sep)) {
+    dirKey = dirKey.slice(0, -1)
+  }
+  return fileKey === dirKey || fileKey.startsWith(dirKey + path.sep)
+}
+
+function collectBuildOutputDirs() {
+  const dirs = new Set()
+  const addDir = (dirPath) => {
+    if (typeof dirPath !== 'string' || !dirPath) return
+    const normalized = normalizePathKey(dirPath)
+    dirs.add(normalized)
+    // Also record the realpath form for the parent/dir so macOS /var <-> /private/var
+    // symlinks never leak generated build outputs into tracked configuration inputs.
+    const realDir = tryRealpathKey(normalized)
+    dirs.add(realDir)
+    const parent = path.dirname(normalized)
+    const realParent = tryRealpathKey(parent)
+    if (realParent !== parent) {
+      dirs.add(normalizePathKey(path.join(realParent, path.basename(normalized))))
+    }
+  }
+
+  const buildRootName =
+    typeof input.moduleBuildRootName === 'string' && input.moduleBuildRootName
+      ? input.moduleBuildRootName
+      : 'build'
+
+  addDir(path.join(projectRoot, 'build'))
+  addDir(path.join(projectRoot, '.hvigor'))
+  if (typeof input.hvigorCacheDir === 'string' && input.hvigorCacheDir) {
+    addDir(input.hvigorCacheDir)
+  }
+
+  const moduleRoots = new Set()
+  for (const mod of input.modules || []) {
+    if (mod && typeof mod.root === 'string' && mod.root) {
+      moduleRoots.add(normalizePathKey(mod.root))
+    }
+  }
+  for (const state of moduleStates.values()) {
+    if (state && typeof state.root === 'string' && state.root) {
+      moduleRoots.add(normalizePathKey(state.root))
+    }
+  }
+  if (projectBuildProfile && Array.isArray(projectBuildProfile.modules)) {
+    for (const mod of projectBuildProfile.modules) {
+      if (mod && typeof mod.srcPath === 'string' && mod.srcPath) {
+        moduleRoots.add(normalizePathKey(path.resolve(projectRoot, mod.srcPath)))
+      }
+    }
+  }
+
+  for (const modRoot of moduleRoots) {
+    addDir(path.join(modRoot, 'build'))
+    addDir(path.join(modRoot, buildRootName))
+    addDir(path.join(modRoot, '.hvigor'))
+  }
+  return Array.from(dirs)
+}
+
+function isBuildOutputPath(filePath, buildOutputDirs) {
+  const normalized = normalizePathKey(filePath)
+  const real = tryRealpathKey(normalized)
+  for (const dir of buildOutputDirs) {
+    if (isPathInsideDir(normalized, dir) || (real !== normalized && isPathInsideDir(real, dir))) {
+      return true
+    }
+  }
+  return false
 }
 
 function isPlainObject(value) {
@@ -426,10 +541,17 @@ const envProxy = new Proxy(rawEnv, {
     return keys
   },
   set(target, prop, value) {
-    target[prop] = value === undefined ? 'undefined' : String(value)
+    const strVal = value === undefined ? 'undefined' : String(value)
+    if (trackingActive && typeof prop === 'string' && !OBJECT_PROTO_KEYS.has(prop)) {
+      envWrites[prop] = strVal
+    }
+    target[prop] = strVal
     return true
   },
   deleteProperty(target, prop) {
+    if (trackingActive && typeof prop === 'string' && !OBJECT_PROTO_KEYS.has(prop)) {
+      envWrites[prop] = null
+    }
     return Reflect.deleteProperty(target, prop)
   },
 })
@@ -441,18 +563,31 @@ Object.defineProperty(process, 'env', {
   enumerable: true,
 })
 
-function recordTrackedPathArg(filePath) {
+function extractPathArg(filePath) {
   if (typeof filePath === 'string') {
-    recordTrackedFile(filePath)
-  } else if (filePath instanceof URL) {
-    try {
-      recordTrackedFile(require('node:url').fileURLToPath(filePath))
-    } catch {
-      // ignore non-file URLs
-    }
-  } else if (Buffer.isBuffer(filePath)) {
-    recordTrackedFile(filePath.toString('utf8'))
+    return filePath
   }
+  if (filePath instanceof URL) {
+    try {
+      return require('node:url').fileURLToPath(filePath)
+    } catch {
+      return null
+    }
+  }
+  if (Buffer.isBuffer(filePath)) {
+    return filePath.toString('utf8')
+  }
+  return null
+}
+
+function recordTrackedPathArg(filePath) {
+  const resolved = extractPathArg(filePath)
+  if (resolved) recordTrackedFile(resolved)
+}
+
+function recordWrittenPathArg(filePath) {
+  const resolved = extractPathArg(filePath)
+  if (resolved) recordWrittenFile(resolved)
 }
 
 fs.readFileSync = function patchedReadFileSync(filePath, options) {
@@ -469,6 +604,40 @@ if (origPromisesReadFile) {
   fs.promises.readFile = function patchedPromisesReadFile(filePath, ...rest) {
     recordTrackedPathArg(filePath)
     return origPromisesReadFile(filePath, ...rest)
+  }
+}
+
+fs.writeFileSync = function patchedWriteFileSync(filePath, ...rest) {
+  recordWrittenPathArg(filePath)
+  return origWriteFileSync(filePath, ...rest)
+}
+
+fs.writeFile = function patchedWriteFile(filePath, ...rest) {
+  recordWrittenPathArg(filePath)
+  return origWriteFile(filePath, ...rest)
+}
+
+if (origPromisesWriteFile) {
+  fs.promises.writeFile = function patchedPromisesWriteFile(filePath, ...rest) {
+    recordWrittenPathArg(filePath)
+    return origPromisesWriteFile(filePath, ...rest)
+  }
+}
+
+fs.appendFileSync = function patchedAppendFileSync(filePath, ...rest) {
+  recordWrittenPathArg(filePath)
+  return origAppendFileSync(filePath, ...rest)
+}
+
+fs.appendFile = function patchedAppendFile(filePath, ...rest) {
+  recordWrittenPathArg(filePath)
+  return origAppendFile(filePath, ...rest)
+}
+
+if (origPromisesAppendFile) {
+  fs.promises.appendFile = function patchedPromisesAppendFile(filePath, ...rest) {
+    recordWrittenPathArg(filePath)
+    return origPromisesAppendFile(filePath, ...rest)
   }
 }
 
@@ -1425,6 +1594,8 @@ class HvigorNode {
     this._name = name
     this._path = path.resolve(nodePath)
     this._nodeDir = new NormalizedFile(this._path)
+    Object.freeze(this._nodeDir)
+    this.nodeDir = this._nodeDir
     this._parentNode = parentNode
     this._subNodes = []
     this._extraOptions = new Map()
@@ -1434,6 +1605,7 @@ class HvigorNode {
     this._beforeHooks = []
     this._internalAfterHooks = []
     this._afterHooks = []
+    this._customTasks = new Map()
     this.classKind = classKind
   }
 
@@ -1479,23 +1651,14 @@ class HvigorNode {
   afterNodeEvaluate(fn) {
     if (typeof fn === 'function') this._afterHooks.push(fn)
   }
-  registerTask() {
-    throw diagnosticError(
-      'ARKDOWN_HVIGOR_CUSTOM_TASK_UNSUPPORTED',
-      `node.registerTask is not supported in Arkdown (node '${this._name}'); custom Hvigor task DAGs have no native stage mapping.`,
-    )
+  registerTask(taskSpec) {
+    return registerCustomNodeTask(this, taskSpec)
   }
   getTaskByName(name) {
-    throw diagnosticError(
-      'ARKDOWN_HVIGOR_CUSTOM_TASK_UNSUPPORTED',
-      `node.getTaskByName('${String(name)}') is not supported in Arkdown; custom Hvigor task DAGs have no native stage mapping.`,
-    )
+    return lookupNodeTask(this, name)
   }
   getAllTasks() {
-    throw diagnosticError(
-      'ARKDOWN_HVIGOR_CUSTOM_TASK_UNSUPPORTED',
-      `node.getAllTasks is not supported in Arkdown (node '${this._name}'); custom Hvigor task DAGs have no native stage mapping.`,
-    )
+    return Array.from(this._customTasks.values(), (entry) => entry.handle)
   }
 
   _bindPluginContext(pluginId, contextProvider) {
@@ -1658,6 +1821,712 @@ const virtualOhosPluginModule = {
   legacyHarTasks,
 }
 
+// ---------------------------------------------------------------------------
+// Hvigor Workspace node_modules, TypeScript require hook & Custom Task Support
+// ---------------------------------------------------------------------------
+function resolveHvigorUserHomeDir() {
+  const custom = rawEnv.HVIGOR_USER_HOME
+  if (typeof custom === 'string' && custom && path.isAbsolute(custom)) {
+    try {
+      if (!fs.existsSync(custom) || !fs.statSync(custom).isFile()) {
+        return custom
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof input.hvigorUserHome === 'string' && input.hvigorUserHome) {
+    return path.resolve(input.hvigorUserHome)
+  }
+  return path.resolve(require('node:os').homedir(), '.hvigor')
+}
+
+function discoverHvigorWorkspaceNodeModules() {
+  const userHome = resolveHvigorUserHomeDir()
+  const roots = [path.resolve(projectRoot)]
+  try {
+    const realRoot = fs.realpathSync(projectRoot)
+    if (!roots.includes(realRoot)) roots.push(realRoot)
+  } catch {
+    // ignore realpath errors
+  }
+
+  const dirs = []
+  const seen = new Set()
+  const addIfDir = (candidate, workspaceDir) => {
+    const resolved = path.resolve(candidate)
+    if (seen.has(resolved)) return
+    try {
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+        seen.add(resolved)
+        dirs.push(resolved)
+        if (workspaceDir && !rawEnv.WORKSPACE_DIR) {
+          rawEnv.WORKSPACE_DIR = workspaceDir
+        }
+      }
+    } catch {
+      // ignore unreadable directories
+    }
+  }
+
+  // Upstream `hvigor/src/cli/wrapper/util.js::calProjectCacheDir`:
+  // sha256(path.resolve(HVIGOR_PROJECT_ROOT_DIR)).slice(0, 32) under
+  // `${HVIGOR_USER_HOME}/project_caches/<hash>/workspace/node_modules`.
+  for (const rootCandidate of roots) {
+    const sha256Hex32 = crypto
+      .createHash('sha256')
+      .update(rootCandidate)
+      .digest('hex')
+      .slice(0, 32)
+    const shaWorkspace = path.resolve(userHome, 'project_caches', sha256Hex32, 'workspace')
+    addIfDir(path.join(shaWorkspace, 'node_modules'), shaWorkspace)
+  }
+
+  // Upstream `DEFAULT_PROJECT_NODE_PATH` (`process.env.NODE_PATH`).
+  if (typeof rawEnv.NODE_PATH === 'string' && rawEnv.NODE_PATH.length > 0) {
+    for (const entry of rawEnv.NODE_PATH.split(path.delimiter)) {
+      if (entry) addIfDir(entry, null)
+    }
+  }
+  return dirs
+}
+
+const hvigorWorkspaceNodeModulesPaths = discoverHvigorWorkspaceNodeModules()
+
+let cachedTypeScriptCompiler = undefined
+function loadTypeScriptCompiler() {
+  if (cachedTypeScriptCompiler !== undefined) return cachedTypeScriptCompiler
+  const candidates = []
+  const sdkDetails = input.sdkDetails || {}
+  if (sdkDetails.etsLoaderPath) {
+    candidates.push(path.resolve(sdkDetails.etsLoaderPath, 'node_modules', 'typescript'))
+  }
+  if (sdkDetails.sdkDir) {
+    const sdkDirs = [path.resolve(sdkDetails.sdkDir)]
+    try {
+      const realSdk = fs.realpathSync(sdkDetails.sdkDir)
+      if (!sdkDirs.includes(realSdk)) sdkDirs.push(realSdk)
+    } catch {
+      // ignore
+    }
+    for (const dir of sdkDirs) {
+      candidates.push(path.resolve(dir, 'ets', 'build-tools', 'ets-loader', 'node_modules', 'typescript'))
+      candidates.push(
+        path.resolve(dir, '..', '..', 'tools', 'hvigor', 'hvigor', 'node_modules', 'typescript'),
+      )
+      candidates.push(
+        path.resolve(dir, '..', 'tools', 'hvigor', 'hvigor', 'node_modules', 'typescript'),
+      )
+    }
+  }
+  for (const nmDir of hvigorWorkspaceNodeModulesPaths) {
+    candidates.push(path.join(nmDir, 'typescript'))
+    candidates.push(path.join(nmDir, '@ohos', 'hvigor', 'node_modules', 'typescript'))
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        cachedTypeScriptCompiler = origLoad.call(Module, candidate, module, false)
+        return cachedTypeScriptCompiler
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  cachedTypeScriptCompiler = null
+  return null
+}
+
+// Upstream `hvigor/src/base/boot/hooks/require-hook.js` &
+// `hvigor/src/base/util/options/compile-options.js`.
+function transpileTypeScriptModule(source, filename) {
+  const ts = loadTypeScriptCompiler()
+  if (ts && typeof ts.transpileModule === 'function') {
+    const workspaceNodeModules = hvigorWorkspaceNodeModulesPaths[0]
+    const result = ts.transpileModule(source, {
+      fileName: filename,
+      compilerOptions: {
+        ...(workspaceNodeModules ? { baseUrl: workspaceNodeModules } : {}),
+        target: ts.ScriptTarget ? ts.ScriptTarget.ES2016 : 3,
+        module: ts.ModuleKind ? ts.ModuleKind.CommonJS : 1,
+        types: [],
+        allowJs: true,
+        esModuleInterop: true,
+        forceConsistentCasingInFileNames: true,
+        strict: true,
+        skipLibCheck: true,
+        noImplicitAny: true,
+        noImplicitReturns: true,
+        alwaysStrict: true,
+        declaration: true,
+        noEmit: true,
+      },
+    })
+    return result.outputText
+  }
+  throw diagnosticError(
+    'ARKDOWN_HVIGOR_TYPESCRIPT_RUNTIME_MISSING',
+    `Cannot transpile external TypeScript plugin file '${filename}': no TypeScript runtime found in SDK or Hvigor workspace.`,
+  )
+}
+
+function registerTypeScriptRequireExtensions() {
+  const handler = (mod, filename) => {
+    if (
+      trackingActive &&
+      filename.startsWith(projectRoot) &&
+      !filename.includes(`${path.sep}node_modules${path.sep}`)
+    ) {
+      recordTrackedFile(filename)
+    }
+    const source = origReadFileSync(filename, 'utf8')
+    const compiled = transpileTypeScriptModule(source, filename)
+    mod._compile(compiled, filename)
+  }
+  // Upstream `boot/index.js`: `addExtensionHandler(['.ts', '.mjs'])`.
+  for (const ext of ['.ts', '.mjs']) {
+    if (!Module._extensions[ext]) {
+      Module._extensions[ext] = handler
+    }
+  }
+}
+
+registerTypeScriptRequireExtensions()
+
+Module._resolveFilename = function patchedResolveFilename(request, parent, isMain, options) {
+  try {
+    return origResolveFilename.call(Module, request, parent, isMain, options)
+  } catch (err) {
+    if (
+      !err ||
+      err.code !== 'MODULE_NOT_FOUND' ||
+      typeof request !== 'string' ||
+      !request ||
+      request.startsWith('.') ||
+      path.isAbsolute(request) ||
+      Module.isBuiltin(request) ||
+      request === '@ohos/hvigor' ||
+      request === '@ohos/hvigor-ohos-plugin' ||
+      request.startsWith('@ohos/hvigor/') ||
+      request.startsWith('@ohos/hvigor-ohos-plugin/')
+    ) {
+      throw err
+    }
+    if (hvigorWorkspaceNodeModulesPaths.length > 0) {
+      const mergedPaths = options && Array.isArray(options.paths)
+        ? options.paths.concat(hvigorWorkspaceNodeModulesPaths)
+        : hvigorWorkspaceNodeModulesPaths
+      return origResolveFilename.call(Module, request, parent, isMain, {
+        ...(options || {}),
+        paths: mergedPaths,
+      })
+    }
+    throw err
+  }
+}
+
+// Built-in OHOS task names from upstream
+// `@ohos/hvigor-ohos-plugin/src/tasks/common/task-names.js`.
+const PRE_COMPILE_STAGE_ANCHORS = new Set([
+  'init',
+  'PreBuild',
+  'PreBuildApp',
+  'PreCheckSyscap',
+  'DuplicateDependencyCheck',
+  'CreateModuleInfo',
+  'CreateHarModuleInfo',
+  'GenerateMetadata',
+  'ProcessIntegratedHsp',
+  'ConfigureCmake',
+  'BuildNativeWithCmake',
+  'SyscapTransform',
+  'ProcessStartupConfig',
+  'BuildNativeWithNinja',
+  'MergeProfile',
+  'CreateBuildProfile',
+  'CreateHarBuildProfile',
+  'GenerateBuildProfile',
+  'GenerateLoaderJson',
+  'MergeResource',
+  'CompileResource',
+  'ProcessProfile',
+  'ProcessResource',
+  'ProcessCompiledResources',
+  'ProcessIdDefinedFile',
+  'RemoveDuplicateHarResources',
+  'ProcessRouterMap',
+  'ProcessShareConfig',
+  'ProcessModulePrivacyProfile',
+  'ProcessProjectPrivacyProfile',
+  'ProcessOHPackageJson',
+  'ProcessPackageJson',
+  'CompileArkTS',
+  'LegacyCompileArkTS',
+  'HarCompileArkTS',
+  'BuildJS',
+  'CompileJS',
+  'GeneratePkgContextInfo',
+  'GeneratePkgSdkInfo',
+  'ProcessLibs',
+  'DoNativeBinxo',
+  'DoNativeStrip',
+  'CacheNativeLibs',
+  'compileNative',
+])
+
+const BUILTIN_POST_COMPILE_STAGE_ANCHORS = new Set([
+  'ProcessObfuscationFiles',
+  'PackingCheck',
+  'PackingCheckHar',
+  'PackageHap',
+  'FastPackageHap',
+  'PackageHsp',
+  'FastPackageHsp',
+  'PackageHar',
+  'PackageSharedHar',
+  'PrepareSharedHarResource',
+  'PackageSharedTgz',
+  'ProcessHarArtifacts',
+  'GeneratePkgModuleJson',
+  'PackageApp',
+  'PackageSignHar',
+  'SignHap',
+  'SignHsp',
+  'SignHar',
+  'SignApp',
+  'SignPackagesFromApp',
+  'SignModuleRemoteHsp',
+  'SignProjectRemoteHsp',
+  'ValidateSigning',
+  'CollectDebugSymbol',
+  'CollectDuplicateHarEntries',
+  'PreviewArkTS',
+  'PreviewBuild',
+  'PreviewProcessResource',
+  'PreviewCompileResource',
+  'PreviewUpdateAssets',
+  'UnitTestArkTS',
+  'UnitTestBuild',
+  'OhosTestArkTS',
+  'OhosTestBuild',
+  'OhosTestCompile',
+  'HotReloadArkTS',
+  'HotReloadBuild',
+  'ColdReloadArkTS',
+  'MakePackInfo',
+  'MakeProjectPackInfo',
+  'GeneratePackRes',
+  'PrepareQuickfix',
+  'PackageHqf',
+  'SignHqf',
+  'Lint',
+  'assembleHap',
+  'assembleHsp',
+  'assembleHar',
+  'assembleApp',
+  'assembleDevHqf',
+  'assembleHqf',
+  'assembleOhosTest',
+  'genOnDeviceTestHap',
+  'buildPreviewerResource',
+  'buildHotReloadResource',
+  'test',
+  'onDeviceTest',
+  'clean',
+])
+
+function splitTargetStageName(taskName) {
+  const atIdx = taskName.indexOf('@')
+  if (atIdx === -1) {
+    return { targetPrefix: null, stageName: taskName }
+  }
+  return {
+    targetPrefix: taskName.slice(0, atIdx),
+    stageName: taskName.slice(atIdx + 1),
+  }
+}
+
+function isKnownBuiltinTaskName(taskName) {
+  const { stageName } = splitTargetStageName(taskName)
+  return PRE_COMPILE_STAGE_ANCHORS.has(stageName) || BUILTIN_POST_COMPILE_STAGE_ANCHORS.has(stageName)
+}
+
+// Upstream `hvigor/src/base/vigor/task/interface/input-output.js`:
+// `TaskInput` exposes `file`, `files`, `property`; `TaskOutput` exposes `file`, `files`.
+function createTaskInputHelper(ownerPath) {
+  const helper = {
+    property() {
+      return helper
+    },
+    file(filePath) {
+      if (typeof filePath === 'string' && filePath) {
+        recordTrackedFile(path.isAbsolute(filePath) ? filePath : path.resolve(ownerPath, filePath))
+      }
+      return helper
+    },
+    files(fileList) {
+      if (Array.isArray(fileList)) {
+        for (const item of fileList) helper.file(item)
+      }
+      return helper
+    },
+  }
+  return helper
+}
+
+function createTaskOutputHelper() {
+  const helper = {
+    file() {
+      return helper
+    },
+    files() {
+      return helper
+    },
+  }
+  return helper
+}
+
+function registerCustomNodeTask(node, taskSpec) {
+  if (!taskSpec || typeof taskSpec !== 'object' || typeof taskSpec.name !== 'string' || !taskSpec.name.trim()) {
+    throw diagnosticError(
+      'ARKDOWN_HVIGOR_CUSTOM_TASK_INVALID',
+      `node.registerTask on '${node._name}' requires a task object with a non-empty string 'name'.`,
+    )
+  }
+  const taskName = taskSpec.name
+  if (taskName.includes(':')) {
+    pushLog(
+      'warn',
+      'HvigorNodeImpl',
+      `Do not use colons(:) in the taskName: ${taskName}, module: ${node._name}. Otherwise, the task may fail to be executed.`,
+    )
+  }
+  if (node._customTasks.has(taskName)) {
+    throw diagnosticError(
+      'DUPLICATE_TASK',
+      `Duplicate task '${taskName}' registered on node '${node._name}'.`,
+    )
+  }
+
+  // Upstream `TransformHvigorTask.initTaskContext()` & `initTaskRun()`.
+  const taskRunContext = { moduleName: node._name, modulePath: node._path }
+  const contextValue = typeof taskSpec.context === 'function' ? taskSpec.context.apply() : undefined
+  const taskContext = { ...taskSpec, context: contextValue }
+  if (typeof taskSpec.input === 'function') {
+    taskSpec.input.apply(taskContext, [createTaskInputHelper(node._path)])
+  }
+  if (typeof taskSpec.output === 'function') {
+    taskSpec.output.apply(taskContext, [createTaskOutputHelper()])
+  }
+
+  const dependencies = Array.isArray(taskSpec.dependencies)
+    ? taskSpec.dependencies.filter((d) => typeof d === 'string' && d.length > 0)
+    : []
+  const postDependencies = Array.isArray(taskSpec.postDependencies)
+    ? taskSpec.postDependencies.filter((d) => typeof d === 'string' && d.length > 0)
+    : []
+
+  const entry = {
+    node,
+    name: taskName,
+    key: `${node === rootNode ? '' : node._name}:${taskName}`,
+    taskSpec,
+    taskContext,
+    taskRunContext,
+    dependencies,
+    postDependencies,
+    enabled: true,
+    // Upstream `CoreTaskImpl`: `beforeRunFnStack` is LIFO (Stack); `afterRunFnQueue` is FIFO (Queue).
+    beforeRunStack: [],
+    afterRunQueue: [],
+    handle: null,
+  }
+  if (typeof taskSpec.beforeRun === 'function') {
+    entry.beforeRunStack.push(async () => {
+      await taskSpec.beforeRun.apply(taskContext, [taskRunContext])
+    })
+  }
+  if (typeof taskSpec.afterRun === 'function') {
+    entry.afterRunQueue.push(async () => {
+      await taskSpec.afterRun.apply(taskContext, [taskRunContext])
+    })
+  }
+
+  entry.handle = {
+    getName: () => taskName,
+    getDependencies: () =>
+      entry.dependencies.map((dep) => (dep.startsWith(':') ? dep.slice(1) : dep)),
+    setEnable(flag) {
+      entry.enabled = Boolean(flag)
+    },
+    beforeRun(fn) {
+      if (typeof fn === 'function') {
+        entry.beforeRunStack.push(async () => {
+          await fn.call(entry.handle)
+        })
+      }
+    },
+    afterRun(fn) {
+      if (typeof fn === 'function') {
+        entry.afterRunQueue.push(async () => {
+          await fn.call(entry.handle)
+        })
+      }
+    },
+  }
+
+  node._customTasks.set(taskName, entry)
+  return taskSpec
+}
+
+function lookupNodeTask(node, name) {
+  const key = String(name ?? '')
+  const custom = node._customTasks.get(key)
+  if (custom) return custom.handle
+
+  if (isKnownBuiltinTaskName(key)) {
+    const rejectMutation = (op) => {
+      throw diagnosticError(
+        'ARKDOWN_HVIGOR_BUILTIN_TASK_MUTATION_UNSUPPORTED',
+        `Cannot call ${op} on built-in OHOS task '${key}' (node '${node._name}'); register a pre-compile task with postDependencies instead.`,
+      )
+    }
+    return {
+      getName: () => key,
+      getDependencies: () => [],
+      setEnable: () => rejectMutation('setEnable'),
+      beforeRun: () => rejectMutation('beforeRun'),
+      afterRun: () => rejectMutation('afterRun'),
+    }
+  }
+
+  pushLog('warn', 'HvigorNodeImpl', `The task '${key}' cannot be found on the current node.`)
+  return undefined
+}
+
+// Upstream `CoreTaskImpl.findTargetNode` / `isProject` & `match-task-with-node.js`.
+function findNodeByRefName(nodeName) {
+  const foundSub = subNodes.find((n) => n._name === nodeName)
+  if (foundSub) return foundSub
+  if (nodeName === ':' || (rootNode && nodeName === rootNode._name)) return rootNode
+  return null
+}
+
+const MATCH_TASK_WITH_NODE_RE = /^(?<node>.+?):(?<taskName>.+)$/
+
+function parseTaskReference(ownerNode, rawRef) {
+  const trimmed = String(rawRef).trim()
+  const matched = MATCH_TASK_WITH_NODE_RE.exec(trimmed)
+  if (matched && matched.groups) {
+    return {
+      targetNode: findNodeByRefName(matched.groups.node),
+      taskName: matched.groups.taskName,
+    }
+  }
+  return { targetNode: ownerNode, taskName: trimmed }
+}
+
+function collectActiveModuleClosure() {
+  if (!input.requestedModuleFilter) return null
+  const active = new Set([input.requestedModuleFilter])
+  const queue = [input.requestedModuleFilter]
+  const moduleByRoot = new Map()
+  const moduleByPkgName = new Map()
+  for (const [name, state] of moduleStates.entries()) {
+    moduleByRoot.set(normalizePathKey(state.root), name)
+    const pkgName = state.packageJson && state.packageJson.name
+    if (typeof pkgName === 'string' && pkgName) {
+      moduleByPkgName.set(pkgName, name)
+    }
+  }
+  const collectDepsFromPkg = (pkgObj, baseDir) => {
+    if (!pkgObj || typeof pkgObj !== 'object') return
+    for (const field of ['dependencies', 'dynamicDependencies']) {
+      const deps = pkgObj[field]
+      if (!deps || typeof deps !== 'object') continue
+      for (const [depName, depSpec] of Object.entries(deps)) {
+        if (moduleByPkgName.has(depName)) {
+          const targetMod = moduleByPkgName.get(depName)
+          if (!active.has(targetMod)) {
+            active.add(targetMod)
+            queue.push(targetMod)
+          }
+        }
+        if (typeof depSpec === 'string' && depSpec.startsWith('file:')) {
+          const depPath = normalizePathKey(path.resolve(baseDir, depSpec.slice('file:'.length)))
+          const targetMod = moduleByRoot.get(depPath)
+          if (targetMod && !active.has(targetMod)) {
+            active.add(targetMod)
+            queue.push(targetMod)
+          }
+        }
+      }
+    }
+  }
+  while (queue.length > 0) {
+    const modName = queue.shift()
+    const state = moduleStates.get(modName)
+    if (!state) continue
+    collectDepsFromPkg(state.packageJson, state.root)
+  }
+  collectDepsFromPkg(rootPackageJson, projectRoot)
+  return active
+}
+
+function isNodeAndTargetActiveForBuild(node, targetPrefix, activeModuleClosure) {
+  if (!node) return false
+  if (node === rootNode) {
+    return !targetPrefix || targetPrefix === 'default'
+  }
+  if (activeModuleClosure && !activeModuleClosure.has(node._name)) {
+    return false
+  }
+  const modState = moduleStates.get(node._name)
+  if (!modState) return false
+  const productName = resolveCurrentProductOpt().name || 'default'
+  const targets = resolveModuleTargets(modState)
+
+  const isTargetApplicable = (t) => {
+    const tName = (t && t.name) || 'default'
+    if (
+      input.requestedBuildTargetName &&
+      (!input.requestedModuleFilter || node._name === input.requestedModuleFilter) &&
+      tName !== input.requestedBuildTargetName
+    ) {
+      return false
+    }
+    if (t && Array.isArray(t.applyToProducts)) {
+      return t.applyToProducts.includes(productName)
+    }
+    return tName === 'default'
+  }
+
+  if (!targetPrefix) {
+    return targets.some(isTargetApplicable)
+  }
+  const matched = targets.find((t) => ((t && t.name) || 'default') === targetPrefix)
+  if (!matched) return false
+  return isTargetApplicable(matched)
+}
+
+async function executePreCompileCustomTasks() {
+  const allNodes = rootNode ? [rootNode, ...subNodes] : subNodes.slice()
+  const allCustomTasks = []
+  for (const node of allNodes) {
+    for (const entry of node._customTasks.values()) {
+      allCustomTasks.push(entry)
+    }
+  }
+  if (allCustomTasks.length === 0) return
+
+  const activeModuleClosure = collectActiveModuleClosure()
+  const depsGraph = new Map()
+  for (const entry of allCustomTasks) {
+    depsGraph.set(entry, new Set())
+  }
+
+  const scheduledRoots = new Set()
+
+  for (const entry of allCustomTasks) {
+    for (const rawPostDep of entry.postDependencies) {
+      const { targetNode, taskName } = parseTaskReference(entry.node, rawPostDep)
+      if (!targetNode) {
+        pushLog(
+          'warn',
+          'TransformHvigorTask',
+          `postDependency "${rawPostDep}" of task "${entry.key}" not found.`,
+        )
+        continue
+      }
+      const targetCustom = targetNode._customTasks.get(taskName)
+      if (targetCustom) {
+        depsGraph.get(targetCustom).add(entry)
+        continue
+      }
+      const { targetPrefix, stageName } = splitTargetStageName(taskName)
+      if (PRE_COMPILE_STAGE_ANCHORS.has(stageName)) {
+        if (
+          entry.enabled &&
+          isNodeAndTargetActiveForBuild(targetNode, targetPrefix, activeModuleClosure)
+        ) {
+          scheduledRoots.add(entry)
+        }
+      } else {
+        throw diagnosticError(
+          'ARKDOWN_HVIGOR_POST_COMPILE_TASK_UNSUPPORTED',
+          `Custom task '${entry.key}' declares postDependency '${rawPostDep}', which runs after native compilation/packaging; only pre-compile custom tasks are supported.`,
+        )
+      }
+    }
+
+    for (const rawDep of entry.dependencies) {
+      const { targetNode, taskName } = parseTaskReference(entry.node, rawDep)
+      if (!targetNode) {
+        pushLog(
+          'warn',
+          'TransformHvigorTask',
+          `dependency "${rawDep}" of task "${entry.key}" not found.`,
+        )
+        continue
+      }
+      const depCustom = targetNode._customTasks.get(taskName)
+      if (depCustom) {
+        depsGraph.get(entry).add(depCustom)
+        continue
+      }
+      const { stageName } = splitTargetStageName(taskName)
+      if (stageName === 'init' || stageName === 'PreBuild') {
+        continue
+      }
+      throw diagnosticError(
+        'ARKDOWN_HVIGOR_POST_COMPILE_TASK_UNSUPPORTED',
+        `Custom task '${entry.key}' depends on built-in stage '${rawDep}', whose outputs do not exist during configuration/pre-compile preparation.`,
+      )
+    }
+  }
+
+  if (scheduledRoots.size === 0) return
+
+  const ordered = []
+  const state = new Map() // 1 = visiting, 2 = visited
+  const visit = (entry) => {
+    const cur = state.get(entry)
+    if (cur === 2) return
+    if (cur === 1) {
+      throw diagnosticError(
+        'ARKDOWN_HVIGOR_TASK_CYCLE',
+        `Cyclic custom task dependency detected involving '${entry.key}'.`,
+      )
+    }
+    state.set(entry, 1)
+    for (const dep of depsGraph.get(entry) || []) {
+      visit(dep)
+    }
+    state.set(entry, 2)
+    if (entry.enabled) {
+      ordered.push(entry)
+    }
+  }
+
+  for (const rootEntry of scheduledRoots) {
+    visit(rootEntry)
+  }
+
+  for (const entry of ordered) {
+    // Upstream `CoreTaskImpl.executeBeforeRun`: LIFO Stack.
+    for (let i = entry.beforeRunStack.length - 1; i >= 0; i--) {
+      await entry.beforeRunStack[i]()
+    }
+    if (typeof entry.taskSpec.run === 'function') {
+      await entry.taskSpec.run.apply(entry.taskContext, [entry.taskRunContext])
+    }
+    // Upstream `CoreTaskImpl.executeAfterRun`: FIFO Queue.
+    for (let i = 0; i < entry.afterRunQueue.length; i++) {
+      await entry.afterRunQueue[i]()
+    }
+  }
+}
+
 Module._load = function patchedModuleLoad(request, parent, isMain) {
   if (request === '@ohos/hvigor') {
     return virtualHvigorModule
@@ -1698,7 +2567,9 @@ function executeBundledCjs(entryPath, code) {
   const resolved = path.resolve(entryPath)
   const mod = new Module(resolved, module)
   mod.filename = resolved
-  mod.paths = Module._nodeModulePaths(path.dirname(resolved)).concat(Module.globalPaths)
+  mod.paths = Module._nodeModulePaths(path.dirname(resolved))
+    .concat(hvigorWorkspaceNodeModulesPaths)
+    .concat(Module.globalPaths)
   mod._compile(code, resolved)
   mod.loaded = true
   return mod.exports
@@ -2001,6 +2872,9 @@ async function main() {
   // 8. Global nodesEvaluated hooks
   await runHookList(globalHooks.nodesEvaluated, hvigor)
 
+  // 9. Validate & execute active pre-compile custom tasks registered via node.registerTask
+  await executePreCompileCustomTasks()
+
   // Final product & module invariant check (in case hooks mutated outside setBuildProfileOpt)
   checkBuildProfile(originalProjectBuildProfile, projectBuildProfile)
   checkModulesUnchanged(expectedModulesSnapshot, projectBuildProfile && projectBuildProfile.modules)
@@ -2021,6 +2895,19 @@ async function main() {
     }
   })
 
+  const buildOutputDirs = collectBuildOutputDirs()
+  const filteredScriptFiles = Array.from(trackedFiles)
+    .filter((filePath) => {
+      const normalized = normalizePathKey(filePath)
+      const real = tryRealpathKey(normalized)
+      return (
+        !writtenFiles.has(normalized) &&
+        !writtenFiles.has(real) &&
+        !isBuildOutputPath(normalized, buildOutputDirs)
+      )
+    })
+    .sort()
+
   const response = {
     status: 'ok',
     projectBuildProfile,
@@ -2031,8 +2918,9 @@ async function main() {
     compilePlugins,
     properties,
     explicitProperties,
-    scriptFiles: Array.from(trackedFiles).sort(),
+    scriptFiles: filteredScriptFiles,
     envReads,
+    envWrites,
     logs,
   }
   origWriteFileSync(outputPath, JSON.stringify(response), 'utf8')

@@ -1,5 +1,6 @@
 //! [`BuildSession`] and [`ModuleCompileContext`] — the core session types.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use arkdown_config::{build_profile::BuildOptionProfileInventory, ArkdownCustomConfig};
@@ -45,6 +46,9 @@ pub struct BuildSession {
     pub source_store: Arc<SourceStore>,
     /// Explicit ArkTS language selected for this immutable build session.
     pub arkts_language_version: ArktsLanguageVersion,
+    /// `process.env` mutations captured during Hvigor configuration evaluation
+    /// and forwarded to native/SDK subprocesses.
+    pub evaluated_env_writes: Arc<BTreeMap<String, Option<String>>>,
 }
 
 impl BuildSession {

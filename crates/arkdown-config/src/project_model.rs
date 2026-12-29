@@ -632,6 +632,7 @@ pub struct HvigorEvaluationDelta {
     pub script_files: BTreeSet<PathBuf>,
     pub script_fingerprints: BTreeMap<PathBuf, [u8; 32]>,
     pub env_reads: BTreeMap<String, Option<String>>,
+    pub env_writes: BTreeMap<String, Option<String>>,
 }
 
 impl HvigorEvaluationDelta {
@@ -687,6 +688,7 @@ impl HvigorEvaluationDelta {
             script_files,
             script_fingerprints,
             env_reads: BTreeMap::new(),
+            env_writes: BTreeMap::new(),
         }
     }
 }
@@ -719,6 +721,7 @@ pub struct EvaluatedProjectModel {
     pub script_files: BTreeSet<PathBuf>,
     pub script_fingerprints: BTreeMap<PathBuf, [u8; 32]>,
     pub env_reads: BTreeMap<String, Option<String>>,
+    pub env_writes: BTreeMap<String, Option<String>>,
     pub evaluation_mode: HvigorEvaluationMode,
 }
 
@@ -949,6 +952,7 @@ impl EvaluatedProjectModel {
             script_files,
             script_fingerprints,
             env_reads: delta.env_reads,
+            env_writes: delta.env_writes,
             evaluation_mode: options.evaluation_mode,
         };
 

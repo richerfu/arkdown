@@ -169,7 +169,10 @@ fn eval_request(root: &Path, node_executable: PathBuf) -> ConfigurationEvaluatio
         target_name: "hap".to_string(),
         product: Some("default".to_string()),
         module: None,
+        requested_module_filter: None,
+        requested_build_target_name: None,
         node_executable,
+        hvigor_user_home: None,
         hvigor_cache_dir: Some(root.join(".hvigor")),
         extra_params: BTreeMap::new(),
         debug_line: false,
@@ -1059,7 +1062,7 @@ async fn in_memory_mutations_and_dynamic_include_exclude_propagate_to_session_an
 
 #[tokio::test]
 async fn rejects_invariant_violations_and_unsupported_apis_with_typed_codes() {
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 11] = [
         (
             "add_product",
             "hvigorfile.ts",
@@ -1091,13 +1094,29 @@ async fn rejects_invariant_violations_and_unsupported_apis_with_typed_codes() {
             "#,
         ),
         (
-            "register_task",
+            "post_compile_task",
             "hvigorfile.ts",
             r#"
             import { getNode } from '@ohos/hvigor';
             import { appTasks } from '@ohos/hvigor-ohos-plugin';
-            getNode(__filename).registerTask({ name: 'custom', run() {} });
+            getNode(__filename).registerTask({
+                name: 'afterAssemble',
+                postDependencies: ['assembleHap'],
+                run() {}
+            });
             export default { system: appTasks, plugins: [] };
+            "#,
+        ),
+        (
+            "builtin_task_mutation",
+            "entry/hvigorfile.ts",
+            r#"
+            import { getNode } from '@ohos/hvigor';
+            import { hapTasks } from '@ohos/hvigor-ohos-plugin';
+            getNode(__filename).afterNodeEvaluate((node) => {
+                node.getTaskByName('default@CompileArkTS').setEnable(false);
+            });
+            export default { system: hapTasks, plugins: [] };
             "#,
         ),
         (
@@ -1182,7 +1201,8 @@ async fn rejects_invariant_violations_and_unsupported_apis_with_typed_codes() {
     let expected_codes = [
         "CAN_NOT_ADD_OR_DELETE_PRODUCTS",
         "CAN_NOT_CHANGE_NAME_OR_RUNTIME_PRODUCTS",
-        "ARKDOWN_HVIGOR_CUSTOM_TASK_UNSUPPORTED",
+        "ARKDOWN_HVIGOR_POST_COMPILE_TASK_UNSUPPORTED",
+        "ARKDOWN_HVIGOR_BUILTIN_TASK_MUTATION_UNSUPPORTED",
         "ARKDOWN_HVIGOR_TASK_LIFECYCLE_UNSUPPORTED",
         "ARKDOWN_HVIGOR_TASK_LIFECYCLE_UNSUPPORTED",
         "ARKDOWN_HVIGOR_TRANSFORM_ABC_UNSUPPORTED",
@@ -2238,4 +2258,336 @@ async fn inactive_target_compile_plugin_file_is_not_loaded_during_scoped_build()
             "default target must not attempt to load phone-only compilePluginFile: {err:#}"
         );
     }
+}
+
+#[tokio::test]
+async fn workspace_node_modules_typescript_plugins_env_writes_and_pre_compile_tasks_execute() {
+    use sha2::{Digest, Sha256};
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_root = temp.path().join("app");
+    std::fs::create_dir_all(&project_root).expect("create project root");
+    let sdk = setup_base_project(&project_root);
+
+    // Provide minimal fake TypeScript transpiler inside fake SDK ets-loader so
+    // external `.ts` packages with ESM `export` syntax inside workspace/node_modules
+    // work hermetically on any Node version without host SDK dependencies.
+    write_file(
+        &sdk.join("ets/build-tools/ets-loader/node_modules/typescript/index.js"),
+        r#"
+        'use strict';
+        exports.ModuleKind = { CommonJS: 1 };
+        exports.ScriptTarget = { ES2020: 7 };
+        exports.transpileModule = function(source) {
+            const transformed = source
+                .replace(/export\s+\{\s*([A-Za-z0-9_]+)\s*\}\s+from\s+['"]([^'"]+)['"]\s*;?/g,
+                    "Object.assign(exports, { $1: require('$2').$1 });")
+                .replace(/export\s+function\s+([A-Za-z0-9_]+)/g,
+                    "exports.$1 = function $1");
+            return { outputText: transformed, diagnostics: [] };
+        };
+        "#,
+    );
+
+    let canonical_project = arkdown_path::canonicalize_or_owned(&project_root);
+    let mut hasher = Sha256::new();
+    hasher.update(canonical_project.to_string_lossy().as_bytes());
+    let sha256_32 = format!("{:x}", hasher.finalize())[..32].to_string();
+
+    let fake_hvigor_home = temp.path().join("fake-hvigor-home");
+    let ws_node_modules = fake_hvigor_home
+        .join("project_caches")
+        .join(&sha256_32)
+        .join("workspace")
+        .join("node_modules");
+
+    // 1. Package shipping only `.ts` files while `package.json` points `"main": "index.js"`,
+    //    mutating `process.env` using `__dirname`.
+    let env_pkg = ws_node_modules.join("@acme/native-env-plugin");
+    write_file(
+        &env_pkg.join("package.json"),
+        r#"{"name":"@acme/native-env-plugin","version":"1.0.0","main":"index.js"}"#,
+    );
+    write_file(
+        &env_pkg.join("tools/custom.cmake"),
+        "# custom cmake helper\n",
+    );
+    write_file(
+        &env_pkg.join("index.ts"),
+        "export { setupNativeEnv } from './src/index';\n",
+    );
+    write_file(
+        &env_pkg.join("src/index.ts"),
+        r#"
+        const path = require('path');
+        export function setupNativeEnv() {
+            process.env['ACME_CMAKE_HELPER'] = path.resolve(__dirname, '../tools/custom.cmake');
+        }
+        "#,
+    );
+
+    // 2. Host plugin package in workspace/node_modules registering a pre-compile task
+    //    (`postDependencies: ['default@CompileArkTS']`), an unattached task, a disabled task,
+    //    and calling `hapContext.loadCompilePlugin(...)`.
+    let host_pkg = ws_node_modules.join("acme-host-plugin");
+    write_file(
+        &host_pkg.join("package.json"),
+        r#"{"name":"acme-host-plugin","version":"1.0.0","main":"dist/index.js"}"#,
+    );
+    write_file(
+        &host_pkg.join("src/compile/InjectPlugin.ts"),
+        "export default { name: 'injectPlugin' };\n",
+    );
+    write_file(
+        &host_pkg.join("dist/index.js"),
+        r#"
+        'use strict';
+        const fs = require('fs');
+        const path = require('path');
+        const { hvigor } = require('@ohos/hvigor');
+        const { OhosPluginId } = require('@ohos/hvigor-ohos-plugin');
+
+        exports.acmeHostPlugin = function acmeHostPlugin() {
+            return {
+                pluginId: 'acmeHostPlugin',
+                async apply(node) {
+                    hvigor.nodesEvaluated(() => {
+                        const hapCtx = node.getContext(OhosPluginId.OHOS_HAP_PLUGIN);
+                        if (!hapCtx) return;
+                        const trace = [];
+                        node.registerTask({
+                            name: 'unattachedUtility',
+                            run() { trace.push('unattached'); }
+                        });
+                        node.registerTask({
+                            name: 'default@seedStep',
+                            run(ctx) {
+                                trace.push(`seed:${ctx.moduleName}`);
+                            }
+                        });
+                        if (!node.getTaskByName('default@prepareHost')) {
+                            node.registerTask({
+                                name: 'default@prepareHost',
+                                dependencies: ['default@seedStep'],
+                                postDependencies: ['default@CompileArkTS'],
+                                beforeRun() { trace.push('before:spec'); },
+                                run(ctx) {
+                                    const cfg = fs.readFileSync(path.join(ctx.modulePath, 'prepare-input.json'), 'utf8');
+                                    trace.push(`run:${JSON.parse(cfg).tag}`);
+                                    fs.mkdirSync(path.join(ctx.modulePath, 'build/prepared'), { recursive: true });
+                                    fs.writeFileSync(
+                                        path.join(ctx.modulePath, 'build/prepared/order.json'),
+                                        JSON.stringify(trace),
+                                        'utf8'
+                                    );
+                                },
+                                afterRun() {
+                                    trace.push('after:spec');
+                                }
+                            });
+                            const handle = node.getTaskByName('default@prepareHost');
+                            handle.beforeRun(() => { trace.push('before:lifo'); });
+                            handle.afterRun(() => {
+                                trace.push('after:fifo');
+                                fs.writeFileSync(
+                                    path.join(node.nodeDir.filePath, 'build/prepared/order.json'),
+                                    JSON.stringify(trace),
+                                    'utf8'
+                                );
+                            });
+                        }
+                        node.registerTask({
+                            name: 'default@disabledStep',
+                            postDependencies: ['default@CompileArkTS'],
+                            run() { trace.push('disabled'); }
+                        });
+                        node.getTaskByName('default@disabledStep').setEnable(false);
+
+                        hapCtx.loadCompilePlugin(path.resolve(__dirname, '../src/compile/InjectPlugin.ts'));
+                    });
+                }
+            };
+        };
+        "#,
+    );
+
+    write_file(
+        &project_root.join("entry/prepare-input.json"),
+        r#"{"tag":"ready"}"#,
+    );
+    write_file(
+        &project_root.join("hvigorfile.ts"),
+        r#"
+        import { appTasks } from '@ohos/hvigor-ohos-plugin';
+        import { setupNativeEnv } from '@acme/native-env-plugin';
+        setupNativeEnv();
+        export default { system: appTasks, plugins: [] };
+        "#,
+    );
+    write_file(
+        &project_root.join("entry/hvigorfile.ts"),
+        r#"
+        import { hapTasks } from '@ohos/hvigor-ohos-plugin';
+        import { acmeHostPlugin } from 'acme-host-plugin';
+        export default { system: hapTasks, plugins: [acmeHostPlugin()] };
+        "#,
+    );
+
+    let mut req = eval_request(&project_root, resolved_node());
+    req.hvigor_user_home = Some(fake_hvigor_home);
+
+    let evaluated = ProjectConfigurationEvaluator::new(req)
+        .evaluate()
+        .await
+        .expect("workspace node_modules and pre-compile tasks should succeed");
+
+    let expected_cmake = arkdown_path::canonicalize_or_owned(&env_pkg.join("tools/custom.cmake"));
+    assert_eq!(
+        evaluated
+            .env_writes
+            .get("ACME_CMAKE_HELPER")
+            .and_then(Option::as_deref),
+        Some(expected_cmake.to_string_lossy().as_ref()),
+        "env_writes must capture process.env mutations with real external package __dirname"
+    );
+
+    let order_path = project_root.join("entry/build/prepared/order.json");
+    let order: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(&order_path).expect("read order.json"))
+            .expect("parse order.json");
+    assert_eq!(
+        order,
+        vec![
+            "seed:entry",
+            "before:lifo",
+            "before:spec",
+            "run:ready",
+            "after:spec",
+            "after:fifo"
+        ],
+        "pre-compile tasks must execute in topological order with LIFO beforeRun and FIFO afterRun while skipping unattached and disabled tasks"
+    );
+
+    let tracked_prepare_input =
+        arkdown_path::canonicalize_or_owned(&project_root.join("entry/prepare-input.json"));
+    assert!(
+        evaluated
+            .script_files
+            .contains(&arkdown_path::lexical_normalize(&tracked_prepare_input)),
+        "files read by pre-compile tasks must be recorded in script_files for watch invalidation"
+    );
+    assert_eq!(evaluated.compile_plugins.len(), 1);
+    assert!(
+        evaluated.compile_plugins[0]
+            .file
+            .ends_with("src/compile/InjectPlugin.ts"),
+        "compile plugin loaded from external workspace package __dirname must resolve cleanly"
+    );
+}
+
+#[tokio::test]
+async fn pre_compile_task_write_if_changed_under_build_keeps_script_files_stable_across_cold_and_hot_runs(
+) {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project_root = temp.path().join("app");
+    std::fs::create_dir_all(&project_root).expect("create project root");
+    let _sdk = setup_base_project(&project_root);
+
+    // Mirror the idiomatic incremental Hvigor task pattern (`writeFileIfChanged`):
+    // - Cold run (after clean): report file under `entry/build/` does not exist,
+    //   so the task writes it without calling `fs.readFileSync`.
+    // - Hot run (unchanged inputs): report file already exists, so the task calls
+    //   `fs.readFileSync` to verify content equality and returns early without writing.
+    // Because files under module/project build output directories are task outputs
+    // rather than configuration inputs, `script_files` must stay identical across
+    // cold and hot runs so the first hot rebuild hits the compile cache.
+    write_file(
+        &project_root.join("entry/report-input.json"),
+        r#"{"version":1}"#,
+    );
+    write_file(
+        &project_root.join("entry/hvigorfile.ts"),
+        r#"
+        import fs from 'fs';
+        import path from 'path';
+        import { hvigor } from '@ohos/hvigor';
+        import { hapTasks, OhosPluginId } from '@ohos/hvigor-ohos-plugin';
+
+        function writeFileIfChanged(filePath: string, content: string): void {
+            if (fs.existsSync(filePath)) {
+                const current = fs.readFileSync(filePath, 'utf8');
+                if (current === content) {
+                    return;
+                }
+            }
+            fs.mkdirSync(path.dirname(filePath), { recursive: true });
+            fs.writeFileSync(filePath, content, 'utf8');
+        }
+
+        const reportPlugin = {
+            pluginId: 'reportPlugin',
+            apply(node: any) {
+                hvigor.nodesEvaluated(() => {
+                    if (!node.getContext(OhosPluginId.OHOS_HAP_PLUGIN)) return;
+                    node.registerTask({
+                        name: 'default@prepareReport',
+                        postDependencies: ['default@CompileArkTS'],
+                        run(ctx: any) {
+                            const cfg = fs.readFileSync(
+                                path.join(ctx.modulePath, 'report-input.json'),
+                                'utf8',
+                            );
+                            const reportPath = path.join(
+                                ctx.modulePath,
+                                'build',
+                                'reports',
+                                'summary.json',
+                            );
+                            writeFileIfChanged(reportPath, cfg);
+                        },
+                    });
+                });
+            },
+        };
+
+        export default { system: hapTasks, plugins: [reportPlugin] };
+        "#,
+    );
+
+    let cold = ProjectConfigurationEvaluator::new(eval_request(&project_root, resolved_node()))
+        .evaluate()
+        .await
+        .expect("cold evaluation should succeed");
+    let report_path = project_root.join("entry/build/reports/summary.json");
+    assert!(
+        report_path.is_file(),
+        "pre-compile task must write its build report on cold run"
+    );
+
+    let hot = ProjectConfigurationEvaluator::new(eval_request(&project_root, resolved_node()))
+        .evaluate()
+        .await
+        .expect("hot evaluation should succeed");
+
+    let canonical_report = arkdown_path::canonicalize_or_owned(&report_path);
+    assert!(
+        !hot.script_files
+            .contains(&arkdown_path::lexical_normalize(&canonical_report))
+            && !hot
+                .script_files
+                .contains(&arkdown_path::lexical_normalize(&report_path)),
+        "build output read by writeFileIfChanged must not enter script_files: {:?}",
+        hot.script_files
+    );
+    assert_eq!(
+        cold.script_files, hot.script_files,
+        "cold and hot evaluations with unchanged inputs must produce identical script_files"
+    );
+    let canonical_input =
+        arkdown_path::canonicalize_or_owned(&project_root.join("entry/report-input.json"));
+    assert!(
+        cold.script_files
+            .contains(&arkdown_path::lexical_normalize(&canonical_input)),
+        "real non-build task input must still be tracked in script_files"
+    );
 }

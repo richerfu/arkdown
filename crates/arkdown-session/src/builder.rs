@@ -204,6 +204,12 @@ impl BuildSessionBuilder {
             .as_deref()
             .map(|model| model.script_files.iter().cloned().collect())
             .unwrap_or_default();
+        let evaluated_env_writes = Arc::new(
+            self.evaluated_model
+                .as_deref()
+                .map(|model| model.env_writes.clone())
+                .unwrap_or_default(),
+        );
 
         Ok(BuildSession {
             watch_inputs: Arc::new(WatchPlanInput::from_project_with_scripts(
@@ -220,6 +226,7 @@ impl BuildSessionBuilder {
             custom_config: Arc::new(custom_config),
             source_store: Arc::new(source_store),
             arkts_language_version: self.arkts_language_version,
+            evaluated_env_writes,
         })
     }
 
