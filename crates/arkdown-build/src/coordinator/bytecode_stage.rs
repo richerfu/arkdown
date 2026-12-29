@@ -192,7 +192,7 @@ impl BuildCoordinator {
                     &session.project.bundle_type,
                     &config.product.bundle_name,
                     matches!(module.module_type, OhosModuleType::Shared)
-                        && Self::module_json5_has_form_extension_module(&module.src_path),
+                        && Self::module_has_form_extension_module(session, module),
                 )
                 .with_compile_entry_override(
                     hot_reload_compile_plan
@@ -777,18 +777,23 @@ impl BuildCoordinator {
                 });
             }
 
+            let watch_args = self.watch_baseline_request.as_ref().unwrap_or(args);
+            let watch_plugins = self
+                .watch_baseline_plugins
+                .clone()
+                .unwrap_or_else(|| package_plugins.to_vec());
             WatchStage::run(WatchStageInput::from_build(WatchStageBuildInput {
                 bundle_runtime: bundle_runtime.map(std::mem::take).unwrap_or_default(),
                 semantic_runtime: semantic_runtime.map(std::mem::take).unwrap_or_default(),
                 config: config.clone(),
                 session: session.clone(),
-                args,
+                args: watch_args,
                 project_root: project_root.to_path_buf(),
                 abc_backend,
                 coverage: coverage_mode,
                 disable_abc_cache,
                 cache_file: cli_cache_file.as_ref().cloned(),
-                package_plugins: package_plugins.to_vec(),
+                package_plugins: watch_plugins,
                 preview_mode: false,
                 hot_reload_mode: true,
             }))

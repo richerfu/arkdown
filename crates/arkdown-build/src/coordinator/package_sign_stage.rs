@@ -885,6 +885,11 @@ impl BuildCoordinator {
                                 dir.exists().then_some(dir)
                             },
                             oh_package_json: package_manifest.clone(),
+                            oh_package_json_value: module_context
+                                .module
+                                .package_json_value
+                                .as_deref()
+                                .cloned(),
                             output_path: primary_output.clone(),
                             declarations_dir: declarations_dir.exists().then_some(declarations_dir),
                             consumer_rules_path: consumer_rules_path
@@ -1113,6 +1118,11 @@ impl BuildCoordinator {
                                         // OHPM manifest and writes `oh-package.json5`; it does
                                         // not switch this interface-HAR boundary to package.json.
                                         oh_package_json: module_layout.oh_package_json5(),
+                                        oh_package_json_value: module_context
+                                            .module
+                                            .package_json_value
+                                            .as_deref()
+                                            .cloned(),
                                         processed_module_json: module_layout
                                             .process_profile_module_json(),
                                         declarations_dir: module_layout.declarations_dir(),

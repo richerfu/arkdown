@@ -55,40 +55,43 @@ release gates are recorded in
 
 ### Performance
 
-Measured on 2026-10-22 with an Apple M2 Pro (12 CPU cores, 16 GiB RAM), macOS 15.6.1,
-Node.js 22.23.2, Rust 1.99.0, and DevEco Studio 26.0.0.821 / HarmonyOS API 26. Current
-builds use the Rust 1.101.0 toolchain pinned in `rust-toolchain.toml`. Builds use a
-release-mode native binding and produce a debug HAP with native debug symbols retained.
+Measured on 2026-12-29 with an Apple M2 Pro (12 CPU cores, 16 GiB RAM), macOS 15.6.1,
+Node.js 22.23.2, Rust 1.101.0 (pinned in `rust-toolchain.toml`), and DevEco Studio 26.0.0.821
+/ HarmonyOS API 26. Builds use a release-mode native binding and produce a signed,
+ASan-enabled debug HAP (`--ohos-debug-asan` / `-p ohos-debug-asan=true`) with native debug
+symbols retained.
 
 | Implementation | After public clean | Unchanged-source rebuild | Peak tree RSS, cold / hot | Peak tree physical footprint, cold / hot |
 | --- | ---: | ---: | ---: | ---: |
-| Hvigor 6.26.4 | 629.69 s | 5.96 s | 2.90 / 0.54 GiB | 9.68 / 0.49 GiB |
-| Arkdown, full checker with cached stages | 75.36 s | 17.28 s | 1.71 / 0.42 GiB | 2.39 / 0.34 GiB |
-| Arkdown `--skip-checker` | 62.94 s | 15.84 s | 1.68 / 0.43 GiB | 2.37 / 0.34 GiB |
+| Hvigor 6.26.4 | 502.28 s | 8.52 s | 3.31 / 0.96 GiB | 10.95 / 0.79 GiB |
+| Arkdown, full checker with cached stages | 69.69 s | 16.23 s | 2.27 / 0.42 GiB | 2.57 / 0.35 GiB |
+| Arkdown `--skip-checker` | 61.19 s | 15.47 s | 2.06 / 0.43 GiB | 2.54 / 0.37 GiB |
 
-The input is a production HarmonyOS application with 11,627 TypeScript files and 23 ETS
-files. Arkdown cold/hot values are medians of two cold/hot pairs measured in alternating
-order (full cold 77.87/72.85 s, `--skip-checker` cold 64.62/61.25 s; hot 16.21/18.34 s
-and 16.35/15.33 s). Hvigor was measured as one cold/hot pair. Each cold run follows the
-implementation's public `clean`; hot runs repeat unchanged inputs in a new process.
-Dependencies, SDK files, and the OS page cache remain available. Hvigor runs without its
-daemon, with parallel and incremental builds enabled. Process-tree memory is sampled every
-100 ms (RSS) and 1 s (physical footprint); Node uses `--max-old-space-size=8192`. RSS and
-macOS physical footprint are separate measurements. Cold wall time is I/O-dominated and
-varies by tens of seconds between runs, so the alternating pair is the controlled
-comparison. `--skip-checker` is faster because it omits diagnostics while retaining
-transform type facts: median Bundling is 25.85 s versus 36.35 s for the full checker.
+The input is a production HarmonyOS application with 12,816 compiled module inputs (11,790
+ETS, 548 TypeScript, and 470 JavaScript files, plus 8 bytecode HAR ABC inputs, including 27
+entry-module ETS files) and custom Hvigor lifecycle and compile plugins. Arkdown cold/hot
+values are medians of two cold/hot pairs measured in alternating order (`--skip-checker`
+cold 61.84/60.54 s, full cold 68.82/70.56 s; hot 15.45/15.48 s and 15.50/16.96 s). Hvigor
+was measured as one cold/hot pair. Each cold run follows the implementation's public `clean`;
+hot runs repeat unchanged inputs in a new process. Dependencies, SDK files, and the OS page
+cache remain available. Hvigor runs without its daemon, with parallel and incremental builds
+enabled. Process-tree memory is sampled every 100 ms (RSS) and 1 s (physical footprint);
+Node uses `--max-old-space-size=8192`. RSS and macOS physical footprint are separate
+measurements. Cold wall time is I/O-dominated and varies between runs, so the alternating
+pair is the controlled comparison. `--skip-checker` is faster because it omits diagnostics
+while retaining transform type facts: median cold Bundling is 25.28 s versus 32.23 s for
+the full checker.
 
-In the current pair, Arkdown uses 88.0% less cold-build time (8.4x) and 75.3% less peak
-cold-build physical footprint than Hvigor, with 41.1% lower cold-build RSS. Its
-unchanged-source rebuild is 2.90 times slower, but uses 21.9% less RSS and 30.2% less
+In the current pair, Arkdown uses 86.1% less cold-build time (7.2x) and 76.5% less peak
+cold-build physical footprint than Hvigor, with 31.6% lower cold-build RSS. Its
+unchanged-source rebuild is 1.90 times slower, while using 56.8% less RSS and 55.3% less
 physical footprint.
 
 Successful checking, packaging, and signing are reused on unchanged inputs. Compile cache
 hits verify the generated SDK input files as well as bytecode and source maps; removed or
 modified outputs trigger rebuilding. Content hashing runs in parallel with bounded read
-buffers. The latest Arkdown hot stages take 6.92 s for preparing the project, 3.28 s for
-profiles/resources, 0.46 s for bundling, 0 s for ABC, and 7.39 s for packaging/signing
+buffers. The latest Arkdown hot stages take 7.24 s for preparing the project, 2.80 s for
+profiles/resources, 0.58 s for bundling, 0 s for ABC, and 6.17 s for packaging/signing
 including content validation.
 
 ### Prerequisites

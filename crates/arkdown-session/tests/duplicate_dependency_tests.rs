@@ -73,6 +73,8 @@ fn strict_app_check_reports_local_and_remote_hars_shared_by_hsps() {
                 .unwrap()
                 .expect("root package"),
         )),
+        app_json_value: None,
+        multi_projects: None,
         dependency_graphs,
     };
 
@@ -105,6 +107,7 @@ fn module(name: &str, root: &Path, module_type: OhosModuleType) -> ModuleSnapsho
         module_type,
         package_path: None,
         package: None,
+        package_json_value: None,
         source_roots: Vec::new(),
         resource_roots: Vec::new(),
         related_entry_modules: None,

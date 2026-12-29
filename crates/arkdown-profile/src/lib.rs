@@ -103,7 +103,7 @@ use arkdown_config::{build_profile::parse_api_version, sdk::discover_ark_vm_vers
 use arkdown_core::{
     ArkdownConfig, ArkdownError, CompileMode, HapManifest, ModuleConfig, ModuleJson5,
 };
-use module_json_writer::ModuleJsonWriter;
+use module_json_writer::{ModuleJsonWriter, ModuleJsonWriterOverrides};
 
 /// Top-level driver for profile processing and loader.json generation.
 ///
@@ -113,6 +113,9 @@ pub struct ProfileProcessor {
     config: Arc<ArkdownConfig>,
     har_exclude_hsp_dependencies: bool,
     compile_lib_entry_file: Option<bool>,
+    app_json_value: Option<Arc<serde_json::Value>>,
+    multi_projects: Option<bool>,
+    module_package_name: Option<String>,
 }
 
 pub struct ProfileDependencyContext {
@@ -343,11 +346,29 @@ impl ProfileProcessor {
             config,
             har_exclude_hsp_dependencies: false,
             compile_lib_entry_file: None,
+            app_json_value: None,
+            multi_projects: None,
+            module_package_name: None,
         }
     }
 
     pub fn with_har_exclude_hsp_dependencies(mut self, enabled: bool) -> Self {
         self.har_exclude_hsp_dependencies = enabled;
+        self
+    }
+
+    pub fn with_app_json_value(mut self, app_json_value: Option<Arc<serde_json::Value>>) -> Self {
+        self.app_json_value = app_json_value;
+        self
+    }
+
+    pub fn with_multi_projects(mut self, multi_projects: Option<bool>) -> Self {
+        self.multi_projects = multi_projects;
+        self
+    }
+
+    pub fn with_module_package_name(mut self, package_name: Option<String>) -> Self {
+        self.module_package_name = package_name;
         self
     }
 
@@ -449,7 +470,10 @@ impl ProfileProcessor {
                 target_name,
                 loader_json::LoaderCompilationPolicy::from_hvigor_property(
                     self.compile_lib_entry_file,
-                ),
+                )
+                .with_form_widget_override(Some(
+                    module_json5.module.form_extension_module.is_some(),
+                )),
             )?
         };
         Ok((manifest, loader))
@@ -486,6 +510,20 @@ impl ProfileProcessor {
         output_path: &Path,
         resource_ids: Option<&FxHashMap<String, u32>>,
     ) -> Result<(), ArkdownError> {
+        if self.app_json_value.is_some()
+            || self.multi_projects.is_some()
+            || self.module_package_name.is_some()
+        {
+            let value = ModuleJsonWriter::build_with_dependency_graph_and_module_context(
+                manifest,
+                &self.config,
+                resource_ids,
+                &arkdown_session::DependencyGraphSnapshot::default(),
+                None,
+                self.module_json_overrides(None, None),
+            )?;
+            return ModuleJsonWriter::write_value(&value, output_path);
+        }
         ModuleJsonWriter::write(manifest, &self.config, output_path, resource_ids)
     }
 
@@ -503,6 +541,7 @@ impl ProfileProcessor {
             resource_ids,
             dependency_context.graph(),
             dependency_context.dependency_profile_roots(),
+            self.module_json_overrides(None, None),
         )
     }
 
@@ -525,6 +564,7 @@ impl ProfileProcessor {
             resource_ids,
             dependency_context.graph(),
             dependency_context.dependency_profile_roots(),
+            self.module_json_overrides(None, None),
         )
     }
 
@@ -548,9 +588,22 @@ impl ProfileProcessor {
             resource_ids,
             dependency_context.graph(),
             dependency_context.dependency_profile_roots(),
+            self.module_json_overrides(raw_module_json, Some(target_abilities)),
+        )
+    }
+
+    fn module_json_overrides<'a>(
+        &'a self,
+        raw_module_json: Option<&'a serde_json::Value>,
+        target_abilities: Option<&'a [arkdown_config::build_profile::RawTargetAbility]>,
+    ) -> ModuleJsonWriterOverrides<'a> {
+        ModuleJsonWriterOverrides {
             raw_module_json,
             target_abilities,
-        )
+            app_json: self.app_json_value.as_deref(),
+            multi_projects: self.multi_projects,
+            package_name: self.module_package_name.as_deref(),
+        }
     }
 
     /// Serialize a value returned by

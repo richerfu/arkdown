@@ -617,10 +617,12 @@ impl LoaderJson {
         // hvigor's compileEntry only carries ResourceTable.ts and the
         // configured entries, never the ets tree (widget pages go to
         // `widgets.abc` via `needSubmitArkTsWidget`).
-        let is_form_widget_module = std::fs::read_to_string(&module_json_path)
-            .ok()
-            .and_then(|content| json5::from_str::<ModuleJson5>(&content).ok())
-            .is_some_and(|json| json.module.form_extension_module.is_some());
+        let is_form_widget_module = compilation_policy.form_widget_override.unwrap_or_else(|| {
+            std::fs::read_to_string(&module_json_path)
+                .ok()
+                .and_then(|content| json5::from_str::<ModuleJson5>(&content).ok())
+                .is_some_and(|json| json.module.form_extension_module.is_some())
+        });
         let full_compilation =
             compilation_policy.is_full_compilation_enabled(is_form_widget_module);
         let collect_own_ets = target_name != "ohosTest"

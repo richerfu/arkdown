@@ -298,6 +298,7 @@ mod tests {
             resources_dir: tmp.path().join("src/main/resources"),
             resource_str_dir: None,
             oh_package_json: pkg_json,
+            oh_package_json_value: None,
             output_path: out.clone(),
             declarations_dir: None,
             consumer_rules_path: None,

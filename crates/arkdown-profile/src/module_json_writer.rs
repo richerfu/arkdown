@@ -66,6 +66,14 @@ struct DependencyPackageJson {
     dependencies: IndexMap<String, String>,
 }
 
+pub(crate) struct ModuleJsonWriterOverrides<'a> {
+    pub(crate) raw_module_json: Option<&'a serde_json::Value>,
+    pub(crate) target_abilities: Option<&'a [RawTargetAbility]>,
+    pub(crate) app_json: Option<&'a serde_json::Value>,
+    pub(crate) multi_projects: Option<bool>,
+    pub(crate) package_name: Option<&'a str>,
+}
+
 /// Encapsulates the private helper logic for building `module.json` content.
 pub(crate) struct ModuleJsonWriter;
 
@@ -82,8 +90,13 @@ impl ModuleJsonWriter {
             resource_ids,
             None,
             None,
-            None,
-            None,
+            ModuleJsonWriterOverrides {
+                raw_module_json: None,
+                target_abilities: None,
+                app_json: None,
+                multi_projects: None,
+                package_name: None,
+            },
         )?;
         Self::write_value(&value, output_path)
     }
@@ -95,6 +108,7 @@ impl ModuleJsonWriter {
         resource_ids: Option<&FxHashMap<String, u32>>,
         dependency_graph: &arkdown_session::DependencyGraphSnapshot,
         dependency_profile_roots: Option<&[PathBuf]>,
+        overrides: ModuleJsonWriterOverrides<'_>,
     ) -> Result<(), ArkdownError> {
         let value = Self::build_with_optional_dependency_graph(
             manifest,
@@ -102,8 +116,7 @@ impl ModuleJsonWriter {
             resource_ids,
             Some(dependency_graph),
             dependency_profile_roots,
-            None,
-            None,
+            overrides,
         )?;
         Self::write_value(&value, output_path)
     }
@@ -114,6 +127,7 @@ impl ModuleJsonWriter {
         resource_ids: Option<&FxHashMap<String, u32>>,
         dependency_graph: &arkdown_session::DependencyGraphSnapshot,
         dependency_profile_roots: Option<&[PathBuf]>,
+        overrides: ModuleJsonWriterOverrides<'_>,
     ) -> Result<serde_json::Value, ArkdownError> {
         Self::build_with_optional_dependency_graph(
             manifest,
@@ -121,8 +135,7 @@ impl ModuleJsonWriter {
             resource_ids,
             Some(dependency_graph),
             dependency_profile_roots,
-            None,
-            None,
+            overrides,
         )
     }
 
@@ -132,8 +145,7 @@ impl ModuleJsonWriter {
         resource_ids: Option<&FxHashMap<String, u32>>,
         dependency_graph: &arkdown_session::DependencyGraphSnapshot,
         dependency_profile_roots: Option<&[PathBuf]>,
-        raw_module_json: Option<&serde_json::Value>,
-        target_abilities: &[RawTargetAbility],
+        overrides: ModuleJsonWriterOverrides<'_>,
     ) -> Result<serde_json::Value, ArkdownError> {
         Self::build_with_optional_dependency_graph(
             manifest,
@@ -141,8 +153,7 @@ impl ModuleJsonWriter {
             resource_ids,
             Some(dependency_graph),
             dependency_profile_roots,
-            raw_module_json,
-            Some(target_abilities),
+            overrides,
         )
     }
 
@@ -152,11 +163,19 @@ impl ModuleJsonWriter {
         resource_ids: Option<&FxHashMap<String, u32>>,
         dependency_graph: Option<&arkdown_session::DependencyGraphSnapshot>,
         dependency_profile_roots: Option<&[PathBuf]>,
-        raw_module_json: Option<&serde_json::Value>,
-        target_abilities: Option<&[RawTargetAbility]>,
+        overrides: ModuleJsonWriterOverrides<'_>,
     ) -> Result<serde_json::Value, ArkdownError> {
-        let app_json5_fields = Self::read_app_json5_fields(config)?;
-        let project_multi_projects = Self::read_project_multi_projects(config);
+        let app_json5_fields = match overrides.app_json {
+            Some(raw) => raw
+                .get("app")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default(),
+            None => Self::read_app_json5_fields(config)?,
+        };
+        let project_multi_projects = overrides
+            .multi_projects
+            .unwrap_or_else(|| Self::read_project_multi_projects(config));
         let min_numeric_api =
             Self::compute_numeric_api_version(&config.product.compatible_sdk_version);
         let target_numeric_api = Self::compute_numeric_target_api_version(
@@ -171,7 +190,11 @@ impl ModuleJsonWriter {
 
         // Derive packageName from oh-package.json5#name for this module.
         // Falls back to module_name if the file is absent or unparseable.
-        let package_name = Self::read_oh_package_name(manifest, config)
+        let package_name = overrides
+            .package_name
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .or_else(|| Self::read_oh_package_name(manifest, config))
             .unwrap_or_else(|| manifest.module_name.clone());
 
         // Derive bundle_type for installationFree logic (from app.json5).
@@ -183,11 +206,12 @@ impl ModuleJsonWriter {
 
         // Read raw module.json5 for preserve-and-mutate: unknown fields from the
         // source are appended verbatim after all known fields are emitted.
-        let raw_module5 = raw_module_json
+        let raw_module5 = overrides
+            .raw_module_json
             .and_then(|value| value.get("module"))
             .cloned()
             .or_else(|| Self::read_raw_module5(manifest, config));
-        let target_ability_overrides = target_abilities.map_or_else(
+        let target_ability_overrides = overrides.target_abilities.map_or_else(
             || Self::read_target_ability_overrides(manifest, config),
             |abilities| {
                 abilities

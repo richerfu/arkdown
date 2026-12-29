@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use arkdown_path::classify::is_inside_oh_modules;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::coalesce::WatchPathNormalizer;
 use crate::watcher::{WatchEvent, WatchEventKind};
@@ -273,12 +273,31 @@ impl WatchInvalidationBatch {
         events: &[WatchEvent],
         tracker: &mut WatchFingerprintTracker,
     ) -> Self {
+        Self::from_watch_events_with_tracker_and_config_files(
+            events,
+            tracker,
+            &FxHashSet::default(),
+        )
+    }
+
+    /// Classify a debounced watcher batch while treating every path registered
+    /// in `config_files` (normalized via [`WatchPathNormalizer::normalize`]) as
+    /// a cold global configuration invalidation rather than an editable source.
+    pub fn from_watch_events_with_tracker_and_config_files(
+        events: &[WatchEvent],
+        tracker: &mut WatchFingerprintTracker,
+        config_files: &FxHashSet<PathBuf>,
+    ) -> Self {
         let mut invalidations = Vec::new();
         let mut raw_events = Vec::new();
         let mut changed_files = BTreeSet::new();
         for event in events {
             if let Some(invalidation) =
-                InvalidationEvent::from_watch_event_with_tracker(event, tracker)
+                InvalidationEvent::from_watch_event_with_tracker_and_config_files(
+                    event,
+                    tracker,
+                    config_files,
+                )
             {
                 changed_files.insert(event.path.clone());
                 raw_events.push(event.clone());
@@ -377,10 +396,23 @@ impl InvalidationEvent {
         Self::from_file_event(&event.path, fingerprint_baseline)
     }
 
-    fn from_watch_event_with_tracker(
+    fn from_watch_event_with_tracker_and_config_files(
         event: &WatchEvent,
         tracker: &mut WatchFingerprintTracker,
+        config_files: &FxHashSet<PathBuf>,
     ) -> Option<Self> {
+        if !config_files.is_empty() {
+            let normalized = WatchPathNormalizer::normalize(&event.path);
+            if config_files.contains(&normalized) {
+                return Some(InvalidationEvent {
+                    reason: InvalidationReason::ManifestChanged {
+                        path: event.path.clone(),
+                    },
+                    affected_stages: vec![AffectedStage::All],
+                    affected_modules_set: AffectedModuleSet::global(),
+                });
+            }
+        }
         let invalidation = Self::classify_path(&event.path)?;
         if matches!(
             invalidation.reason,
@@ -394,6 +426,16 @@ impl InvalidationEvent {
 
     fn classify_path(path: &Path) -> Option<Self> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+
+        if is_hvigor_config_script_path(path) {
+            return Some(InvalidationEvent {
+                reason: InvalidationReason::ManifestChanged {
+                    path: path.to_path_buf(),
+                },
+                affected_stages: vec![AffectedStage::All],
+                affected_modules_set: AffectedModuleSet::global(),
+            });
+        }
 
         if is_resource_path(path) {
             return Some(InvalidationEvent {
@@ -538,17 +580,28 @@ fn is_resource_path(path: &Path) -> bool {
     false
 }
 
-fn is_profile_path(path: &Path) -> bool {
-    // build-profile.json5, module.json5, hvigorfile.ts, etc.
+fn is_hvigor_config_script_path(path: &Path) -> bool {
     matches!(
         path.file_name().and_then(|name| name.to_str()),
         Some(
-            "build-profile.json5"
-                | "module.json5"
+            "hvigorconfig.ts"
+                | "hvigorconfig.js"
+                | "hvigorconfig.cjs"
+                | "hvigorconfig.mjs"
                 | "hvigorfile.ts"
                 | "hvigorfile.js"
-                | "loader.json"
+                | "hvigorfile.cjs"
+                | "hvigorfile.mjs"
+                | "hvigor-config.json5"
         )
+    )
+}
+
+fn is_profile_path(path: &Path) -> bool {
+    // build-profile.json5, module.json5, loader.json
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("build-profile.json5" | "module.json5" | "loader.json")
     )
 }
 
@@ -634,10 +687,15 @@ pub fn classify_watch_change(path: &Path, source_roots: &[&Path]) -> WatchChange
         "app.json5",
         "build-profile.json5",
         "oh-package.json5",
+        "hvigorconfig.ts",
+        "hvigorconfig.js",
+        "hvigorconfig.cjs",
+        "hvigorconfig.mjs",
         "hvigorfile.ts",
         "hvigorfile.js",
         "hvigorfile.cjs",
         "hvigorfile.mjs",
+        "hvigor-config.json5",
         "loader.json",
     ];
     if cold_names.contains(&file_name) {

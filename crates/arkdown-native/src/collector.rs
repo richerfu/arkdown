@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use arkdown_core::{
@@ -1704,6 +1705,16 @@ impl NativeBuildConfig {
         command
             .args(self.merged_cmake_arguments(defaults, custom))
             .current_dir(build_dir);
+        for (key, value) in self.sdk_toolchain.extra_env.as_ref() {
+            match value {
+                Some(val) => {
+                    command.env(key, val);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
         command
     }
 
@@ -1724,6 +1735,7 @@ impl NativeBuildConfig {
             self.external_native_options
                 .iter()
                 .flat_map(|options| options.targets.iter().cloned()),
+            Arc::clone(&self.sdk_toolchain.extra_env),
         )
     }
 

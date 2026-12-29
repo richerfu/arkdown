@@ -138,10 +138,222 @@ pub struct CheckConfig {
   pub mode: Option<String>,
   pub is_crossplatform: Option<bool>,
   pub ignore_crossplatform_check: Option<bool>,
+  pub node_executable: Option<String>,
+}
+
+struct NapiNodeExecutable;
+
+impl NapiNodeExecutable {
+  fn current() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_str()?;
+    stem.eq_ignore_ascii_case("node").then_some(exe)
+  }
+}
+
+impl JsPlugin {
+  fn wrap_array(arr: Array<'_>) -> napi::Result<Vec<PackagePlugin>> {
+    let len = arr.len();
+    let mut js_plugins = Vec::with_capacity(len as usize);
+    for i in 0..len {
+      let obj = arr.get::<Object<'_>>(i)?.ok_or_else(|| {
+        napi::Error::from_reason(format!(
+          "ARKDOWN_PLUGIN_EXPORT_INVALID: plugin[{i}] is missing"
+        ))
+      })?;
+      let (plugin, order) = JsPlugin::from_js_object(obj).map_err(|error| {
+        napi::Error::from_reason(format!(
+          "ARKDOWN_PLUGIN_EXPORT_INVALID: plugin[{i}]: {}",
+          error.reason
+        ))
+      })?;
+      let module_root = plugin.module_root.clone();
+      let target_name = plugin.target_name.clone();
+      let rolldown_plugin = rolldown_plugin::Pluginable::new_shared((*plugin).clone());
+      let gap_hooks = plugin as Arc<dyn HvigorPluginGapHooks>;
+      js_plugins.push(
+        PackagePlugin::with_gap_hooks(rolldown_plugin, order, gap_hooks)
+          .with_module_root(module_root)
+          .with_target_name(target_name),
+      );
+    }
+    Ok(js_plugins)
+  }
+}
+
+type CompilePluginLoaderTsfn =
+  Arc<ThreadsafeFunction<String, Unknown<'static>, FnArgs<(String,)>, Status, false, true>>;
+
+struct NapiCompilePluginHost {
+  loader: CompilePluginLoaderTsfn,
+}
+
+impl std::fmt::Debug for NapiCompilePluginHost {
+  fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    formatter.write_str("NapiCompilePluginHost")
+  }
+}
+
+type CompilePluginLoadReplySlot =
+  Arc<Mutex<Option<tokio::sync::oneshot::Sender<anyhow::Result<Vec<PackagePlugin>>>>>>;
+
+impl NapiCompilePluginHost {
+  fn from_loader(
+    loader: Function<'_, (String,), Unknown<'static>>,
+  ) -> napi::Result<Arc<dyn arkdown_build::request::CompilePluginHost>> {
+    let tsfn = Arc::new(
+      loader
+        .build_threadsafe_function::<String>()
+        .weak::<true>()
+        .build_callback(|ctx: ThreadsafeCallContext<String>| Ok(FnArgs { data: (ctx.value,) }))?,
+    );
+    Ok(Arc::new(Self { loader: tsfn }))
+  }
+
+  fn finish_slot(slot: &CompilePluginLoadReplySlot, value: anyhow::Result<Vec<PackagePlugin>>) {
+    if let Some(sender) = slot.lock().unwrap().take() {
+      let _ = sender.send(value);
+    }
+  }
+
+  fn extract_js_error_message(value: Unknown<'_>) -> String {
+    if let Ok(ValueType::String) = value.get_type() {
+      if let Ok(text) = unsafe { value.cast::<String>() } {
+        return text;
+      }
+    }
+    if let Ok(ValueType::Object) = value.get_type() {
+      if let Ok(obj) = unsafe { value.cast::<Object<'_>>() } {
+        let code = obj.get::<String>("code").ok().flatten();
+        let message = obj.get::<String>("message").ok().flatten();
+        match (code, message) {
+          (Some(code), Some(message)) if !message.starts_with(&code) => {
+            return format!("{code}: {message}")
+          }
+          (_, Some(message)) => return message,
+          _ => {}
+        }
+      }
+    }
+    value
+      .coerce_to_string()
+      .and_then(|s| s.into_utf8())
+      .and_then(|u| u.into_owned())
+      .unwrap_or_else(|_| "compile plugin loader rejected".to_string())
+  }
+}
+
+impl arkdown_build::request::CompilePluginHost for NapiCompilePluginHost {
+  fn load_compile_plugins<'a>(
+    &'a self,
+    plugins: &'a [arkdown_build::request::EvaluatedCompilePlugin],
+  ) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = anyhow::Result<Vec<PackagePlugin>>> + Send + 'a>,
+  > {
+    Box::pin(async move {
+      let requests_json = serde_json::to_string(plugins).map_err(|error| {
+        anyhow::anyhow!("failed to serialize discovered compile plugins for JavaScript: {error}")
+      })?;
+      let (sender, receiver) = tokio::sync::oneshot::channel();
+      let slot = Arc::new(Mutex::new(Some(sender)));
+      let slot_cb = Arc::clone(&slot);
+
+      let status = self.loader.call_with_return_value(
+        requests_json,
+        ThreadsafeFunctionCallMode::NonBlocking,
+        move |result, env| {
+          let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+              Self::finish_slot(
+                &slot_cb,
+                Err(anyhow::anyhow!(
+                  "compile plugin loader threw: {}",
+                  error.reason
+                )),
+              );
+              return Ok(());
+            }
+          };
+
+          let is_promise = value.is_promise().unwrap_or(false);
+          if !is_promise {
+            let wrapped = unsafe { value.cast::<Array<'_>>() }
+              .and_then(JsPlugin::wrap_array)
+              .map_err(|error| anyhow::anyhow!("{}", error.reason));
+            Self::finish_slot(&slot_cb, wrapped);
+            return Ok(());
+          }
+
+          let promise_obj = match unsafe { value.cast::<Object<'_>>() } {
+            Ok(obj) => obj,
+            Err(error) => {
+              Self::finish_slot(&slot_cb, Err(anyhow::anyhow!("{}", error.reason)));
+              return Ok(());
+            }
+          };
+
+          let ok_slot = Arc::clone(&slot_cb);
+          let on_fulfilled = env.create_function_from_closure::<Unknown<'static>, (), _>(
+            "__arkdownCompilePluginsResolved",
+            move |ctx| {
+              let arr = ctx.get::<Array<'_>>(0)?;
+              let wrapped =
+                JsPlugin::wrap_array(arr).map_err(|error| anyhow::anyhow!("{}", error.reason));
+              Self::finish_slot(&ok_slot, wrapped);
+              Ok(())
+            },
+          )?;
+
+          let err_slot = Arc::clone(&slot_cb);
+          let on_rejected = env.create_function_from_closure::<Unknown<'static>, (), _>(
+            "__arkdownCompilePluginsRejected",
+            move |ctx| {
+              let reason = ctx.get::<Unknown<'_>>(0)?;
+              let message = Self::extract_js_error_message(reason);
+              Self::finish_slot(&err_slot, Err(anyhow::anyhow!("{message}")));
+              Ok(())
+            },
+          )?;
+
+          let then_fn: Function<'_, FnArgs<(Unknown<'_>, Unknown<'_>)>, Unknown<'_>> =
+            match promise_obj.get_named_property("then") {
+              Ok(then_fn) => then_fn,
+              Err(error) => {
+                Self::finish_slot(&slot_cb, Err(anyhow::anyhow!("{}", error.reason)));
+                return Ok(());
+              }
+            };
+          if let Err(error) = then_fn.apply(
+            promise_obj,
+            FnArgs {
+              data: (on_fulfilled.to_unknown(), on_rejected.to_unknown()),
+            },
+          ) {
+            Self::finish_slot(&slot_cb, Err(anyhow::anyhow!("{}", error.reason)));
+          }
+          Ok(())
+        },
+      );
+
+      if status != Status::Ok {
+        Self::finish_slot(
+          &slot,
+          Err(anyhow::anyhow!(
+            "failed to schedule compile plugin loader on JavaScript thread: {status:?}"
+          )),
+        );
+      }
+
+      receiver.await.map_err(|error| {
+        anyhow::anyhow!("compile plugin loader did not respond from JavaScript: {error}")
+      })?
+    })
+  }
 }
 
 type SdkPluginDispatchTsfn =
-  Arc<ThreadsafeFunction<String, String, FnArgs<(String,)>, Status, false, false>>;
+  Arc<ThreadsafeFunction<String, String, FnArgs<(String,)>, Status, false, true>>;
 
 struct NapiSdkPluginHost {
   dispatch: SdkPluginDispatchTsfn,
@@ -160,6 +372,7 @@ impl NapiSdkPluginHost {
     let dispatch = Arc::new(
       dispatch
         .build_threadsafe_function::<String>()
+        .weak::<true>()
         .build_callback(|ctx: ThreadsafeCallContext<String>| Ok(FnArgs { data: (ctx.value,) }))?,
     );
     Ok(Arc::new(Self { dispatch }))
@@ -271,6 +484,10 @@ pub fn check<'a>(
 
     sdk_plugin_host,
     heap_reclaimer: Some(heap_reclaimer::NapiHeapReclaimer::from_env(&env)?),
+    node_executable: config
+      .node_executable
+      .map(PathBuf::from)
+      .or_else(NapiNodeExecutable::current),
   };
   let raw_promise = napi::bindgen_prelude::execute_tokio_future(
     env.raw(),
@@ -2488,6 +2705,7 @@ pub fn build<'a>(
   #[napi(ts_arg_type = "Array<ArkdownPlugin> | undefined | null")] plugins: Option<Array<'a>>,
   sdk_plugin_dispatch: Function<'a, (String,), String>,
   on_log: Function<'a, BuildLog, ()>,
+  compile_plugin_loader: Option<Function<'a, (String,), Unknown<'static>>>,
 ) -> napi::Result<Object<'a>> {
   use tracing::instrument::WithSubscriber;
   let observability =
@@ -2495,34 +2713,15 @@ pub fn build<'a>(
   let dispatch = observability.dispatch();
   let _log_guard = tracing::dispatcher::set_default(&dispatch);
   let sdk_plugin_host = Some(NapiSdkPluginHost::from_dispatch(sdk_plugin_dispatch)?);
+  let compile_plugin_host = compile_plugin_loader
+    .map(NapiCompilePluginHost::from_loader)
+    .transpose()?;
 
   // 1. Wrap JS plugins synchronously (Env + Array are not Send).
-  let mut js_plugins: Vec<PackagePlugin> = Vec::new();
-  if let Some(arr) = plugins {
-    let len = arr.len();
-    for i in 0..len {
-      let obj = arr.get::<Object<'_>>(i)?.ok_or_else(|| {
-        napi::Error::from_reason(format!(
-          "ARKDOWN_PLUGIN_EXPORT_INVALID: plugin[{i}] is missing"
-        ))
-      })?;
-      let (plugin, order) = JsPlugin::from_js_object(obj).map_err(|error| {
-        napi::Error::from_reason(format!(
-          "ARKDOWN_PLUGIN_EXPORT_INVALID: plugin[{i}]: {}",
-          error.reason
-        ))
-      })?;
-      let module_root = plugin.module_root.clone();
-      let target_name = plugin.target_name.clone();
-      let rolldown_plugin = rolldown_plugin::Pluginable::new_shared((*plugin).clone());
-      let gap_hooks = plugin as Arc<dyn HvigorPluginGapHooks>;
-      js_plugins.push(
-        PackagePlugin::with_gap_hooks(rolldown_plugin, order, gap_hooks)
-          .with_module_root(module_root)
-          .with_target_name(target_name),
-      );
-    }
-  }
+  let js_plugins: Vec<PackagePlugin> = match plugins {
+    Some(arr) => JsPlugin::wrap_array(arr)?,
+    None => Vec::new(),
+  };
 
   // Extract all config values (Send types only).
   let BuildConfig {
@@ -2640,6 +2839,7 @@ pub fn build<'a>(
     node_executable: node_executable.map(std::path::PathBuf::from),
 
     sdk_plugin_host,
+    compile_plugin_host,
     heap_reclaimer: Some(heap_reclaimer::NapiHeapReclaimer::from_env(&env)?),
   };
 
@@ -2721,6 +2921,7 @@ struct PackageBuildArgs {
   signing_policy: arkdown_build::request::SigningPolicy,
   node_executable: Option<std::path::PathBuf>,
   sdk_plugin_host: Option<Arc<dyn NativeOhSdkPluginHost>>,
+  compile_plugin_host: Option<Arc<dyn arkdown_build::request::CompilePluginHost>>,
   heap_reclaimer: Option<Arc<dyn arkdown_build::request::BuildHeapReclaimer>>,
 }
 
@@ -2798,6 +2999,7 @@ async fn run_build(
     parameter_file_override: None,
     node_executable: package_args.node_executable,
     sdk_plugin_host: package_args.sdk_plugin_host,
+    compile_plugin_host: package_args.compile_plugin_host,
     heap_reclaimer: package_args.heap_reclaimer,
     hvigor_cache_dir: Some(project_path.join(".hvigor")),
   };

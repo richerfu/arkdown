@@ -68,6 +68,15 @@ impl<'a> PreBuildValidator<'a> {
     }
 
     fn read_module_json(&self) -> Result<serde_json::Value> {
+        if let Some(value) = self
+            .session
+            .project
+            .modules
+            .get(&self.module.name)
+            .and_then(|module| module.module_json_value.as_ref())
+        {
+            return Ok((**value).clone());
+        }
         let path = self.module_json_path();
         let content = std::fs::read_to_string(&path)
             .with_context(|| format!("read module.json5 at {}", path.display()))?;
@@ -226,9 +235,14 @@ impl<'a> PreBuildValidator<'a> {
             return Ok(());
         };
         let app_path = self.config.project_root.join("AppScope").join("app.json5");
-        if !app_path.is_file() {
-            return Ok(());
-        }
+        let instance = if let Some(value) = self.session.project.app_json_value.as_ref() {
+            (**value).clone()
+        } else {
+            if !app_path.is_file() {
+                return Ok(());
+            }
+            Self::parse_json5_file(&app_path)?
+        };
         let is_har = matches!(self.module.module_type, OhosModuleType::Har);
         let mut schema = Self::read_schema(&schema_path)?;
         if is_har {
@@ -243,7 +257,6 @@ impl<'a> PreBuildValidator<'a> {
                 );
             }
         }
-        let instance = Self::parse_json5_file(&app_path)?;
         validate_schema(&app_path, &instance, &schema, "AppScope/app.json5", false)
     }
 

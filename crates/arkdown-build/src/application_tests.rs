@@ -69,6 +69,8 @@ fn make_pack_info_form_profiles_follow_form_widget_module_source_set() {
         module_order: modules.keys().cloned().collect(),
         modules,
         root_package: None,
+        app_json_value: None,
+        multi_projects: None,
         dependency_graphs: IndexMap::new(),
     };
     let resolver = PackInfoFormResourceResolver::new(&project);

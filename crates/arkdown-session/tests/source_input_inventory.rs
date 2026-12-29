@@ -324,6 +324,7 @@ fn fingerprinting_reads_captured_source_bytes_and_propagates_verified_reload_fai
             custom_config: &session.custom_config,
             arkts_language_version: session.arkts_language_version,
             source_store: &session.source_store,
+            evaluated_model: None,
         })
     };
     // An attempted second source read would fail: the startup bytes must be

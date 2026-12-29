@@ -284,6 +284,11 @@ impl NativeLibCollectionPolicy {
         self
     }
 
+    pub fn with_extra_env(mut self, extra_env: Arc<BTreeMap<String, Option<String>>>) -> Self {
+        self.sdk_toolchain.extra_env = extra_env;
+        self
+    }
+
     pub(crate) fn enable_cmake_build(&self) -> bool {
         self.external_native_options.is_some()
     }
@@ -383,6 +388,7 @@ pub struct NativeSdkToolchain {
     pub(crate) native_dir: Option<PathBuf>,
     pub(crate) toolchain_file: Option<PathBuf>,
     pub(super) compiler: NativeCompilerDriver,
+    pub(crate) extra_env: Arc<BTreeMap<String, Option<String>>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -428,6 +434,7 @@ impl NativeSdkToolchain {
             native_dir: Some(native_dir),
             toolchain_file: Some(toolchain_file),
             compiler: NativeCompilerDriver::default(),
+            extra_env: Arc::default(),
         }
     }
 
@@ -526,6 +533,7 @@ pub struct NativeCommandPlan {
     pub(crate) arguments: Vec<OsString>,
     pub(crate) trailing_arguments: Vec<OsString>,
     pub(crate) current_dir: PathBuf,
+    pub(crate) extra_env: Arc<BTreeMap<String, Option<String>>>,
 }
 
 impl NativeCommandPlan {
@@ -535,6 +543,7 @@ impl NativeCommandPlan {
         executable: &Path,
         build_dir: PathBuf,
         targets: impl IntoIterator<Item = String>,
+        extra_env: Arc<BTreeMap<String, Option<String>>>,
     ) -> Self {
         Self {
             module_root: module_root.to_path_buf(),
@@ -543,6 +552,7 @@ impl NativeCommandPlan {
             arguments: vec![OsString::from("-C"), build_dir.as_os_str().to_os_string()],
             trailing_arguments: targets.into_iter().map(OsString::from).collect(),
             current_dir: build_dir,
+            extra_env,
         }
     }
 
@@ -620,6 +630,16 @@ impl NativeCommandPlan {
             .args(&self.arguments)
             .args(&self.trailing_arguments)
             .current_dir(&self.current_dir);
+        for (key, value) in self.extra_env.as_ref() {
+            match value {
+                Some(val) => {
+                    command.env(key, val);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
         command
     }
 }

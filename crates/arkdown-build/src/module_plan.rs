@@ -54,11 +54,20 @@ impl ModuleSelectionPlanner {
         config: &'a ArkdownConfig,
         output_module: &'a ModuleConfig,
     ) -> Vec<&'a ModuleConfig> {
+        Self::resource_modules_for_build_with_session(config, None, output_module)
+    }
+
+    pub fn resource_modules_for_build_with_session<'a>(
+        config: &'a ArkdownConfig,
+        session: Option<&arkdown_session::BuildSession>,
+        output_module: &'a ModuleConfig,
+    ) -> Vec<&'a ModuleConfig> {
         match config.output_target {
             OutputTarget::Hap | OutputTarget::Hsp => {
                 let mut modules = vec![output_module];
                 let mut seen = FxHashSet::from_iter([output_module.name.clone()]);
-                let mut queue = Self::ordered_local_dependency_modules(config, output_module);
+                let mut queue =
+                    Self::ordered_local_dependency_modules(config, session, output_module);
                 for dep in &queue {
                     if seen.insert(dep.name.clone()) {
                         modules.push(*dep);
@@ -68,7 +77,7 @@ impl ModuleSelectionPlanner {
                 while index < queue.len() {
                     let module = queue[index];
                     index += 1;
-                    for dep in Self::ordered_local_dependency_modules(config, module) {
+                    for dep in Self::ordered_local_dependency_modules(config, session, module) {
                         if seen.insert(dep.name.clone()) {
                             modules.push(dep);
                             queue.push(dep);
@@ -83,8 +92,36 @@ impl ModuleSelectionPlanner {
 
     fn ordered_local_dependency_modules<'a>(
         config: &'a ArkdownConfig,
+        session: Option<&arkdown_session::BuildSession>,
         module: &'a ModuleConfig,
     ) -> Vec<&'a ModuleConfig> {
+        if let Some(session_module) = session.and_then(|s| s.project.modules.get(&module.name)) {
+            if let Some(package) = session_module.package.as_ref() {
+                return package
+                    .package_json
+                    .dependencies
+                    .iter()
+                    .filter_map(|(name, spec)| {
+                        Self::module_from_package_dependency(config, module, name, spec)
+                    })
+                    .collect();
+            }
+            if let Some(package_value) = session_module.package_json_value.as_deref() {
+                if let Some(dependencies) = package_value
+                    .get("dependencies")
+                    .and_then(serde_json::Value::as_object)
+                {
+                    return dependencies
+                        .iter()
+                        .filter_map(|(name, spec)| {
+                            let spec = spec.as_str().unwrap_or_default();
+                            Self::module_from_package_dependency(config, module, name, spec)
+                        })
+                        .collect();
+                }
+                return vec![];
+            }
+        }
         let package = module.src_path.join("oh-package.json5");
         let Ok(content) = fs_err::read_to_string(&package) else {
             return vec![];

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use arkdown_config::build_profile::BuildOptionProfileInventory;
-use arkdown_config::ArkdownCustomConfigLoader;
+use arkdown_config::{ArkdownCustomConfigLoader, EvaluatedProjectModel};
 use arkdown_core::{ArkdownConfig, ArktsLanguageVersion};
 
 use crate::fingerprint::{FingerprintError, InputFingerprintRequest, InputFingerprintSet};
@@ -77,6 +77,8 @@ pub struct BuildSessionBuilder {
     pub parameter_file_override: Option<PathBuf>,
     /// Explicit ArkTS language selected by the arkdown invocation.
     pub arkts_language_version: ArktsLanguageVersion,
+    /// Pre-evaluated Hvigor project model (zero second disk reads when present).
+    pub evaluated_model: Option<Arc<EvaluatedProjectModel>>,
 }
 
 impl BuildSessionBuilder {
@@ -86,6 +88,7 @@ impl BuildSessionBuilder {
             config,
             parameter_file_override: None,
             arkts_language_version: ArktsLanguageVersion::default(),
+            evaluated_model: None,
         }
     }
 
@@ -99,6 +102,14 @@ impl BuildSessionBuilder {
     /// Callers must opt in explicitly; the builder default remains ArkTS 1.1.
     pub fn with_arkts_language_version(mut self, version: ArktsLanguageVersion) -> Self {
         self.arkts_language_version = version;
+        self
+    }
+
+    /// Supply an already evaluated project model so session construction
+    /// consumes in-memory configuration mutations with zero second disk reads
+    /// and includes Hvigor script/environment inputs in cache fingerprints.
+    pub fn with_evaluated_project_model(mut self, model: Arc<EvaluatedProjectModel>) -> Self {
+        self.evaluated_model = Some(model);
         self
     }
 
@@ -118,10 +129,18 @@ impl BuildSessionBuilder {
         }
 
         // Phase 1: Build project and module snapshots.
-        let project = ProjectSnapshot::from_config_with_parameter_file(
-            &self.config,
-            self.parameter_file_override.clone(),
-        )?;
+        let project = if let Some(evaluated_model) = self.evaluated_model.as_deref() {
+            ProjectSnapshot::from_evaluated_model(
+                &self.config,
+                evaluated_model,
+                self.parameter_file_override.clone(),
+            )?
+        } else {
+            ProjectSnapshot::from_config_with_parameter_file(
+                &self.config,
+                self.parameter_file_override.clone(),
+            )?
+        };
 
         // Phase 2: Build SDK snapshot.
         let sdk = SdkSnapshot::from_config_for_runtime_with_arkts(
@@ -143,11 +162,15 @@ impl BuildSessionBuilder {
             .map_err(|error| BuildSessionError::Config(error.to_string()))?;
 
         // Phase 6: Parse project/module target and build-option models once.
-        let build_options = BuildOptionProfileInventory::load_with_custom_config(
-            &self.config.project_root,
-            &self.config.modules,
-            &custom_config,
-        )
+        let build_options = if let Some(evaluated_model) = self.evaluated_model.as_deref() {
+            BuildOptionProfileInventory::from_evaluated_model(evaluated_model, &custom_config)
+        } else {
+            BuildOptionProfileInventory::load_with_custom_config(
+                &self.config.project_root,
+                &self.config.modules,
+                &custom_config,
+            )
+        }
         .map_err(|error| BuildSessionError::Config(error.to_string()))?;
 
         // Phase 7: Capture source contents once. Transform snapshots and
@@ -173,12 +196,26 @@ impl BuildSessionBuilder {
             custom_config: &custom_config,
             arkts_language_version: self.arkts_language_version,
             source_store: &source_store,
+            evaluated_model: self.evaluated_model.as_deref(),
         })?;
 
+        let extra_script_files: Vec<PathBuf> = self
+            .evaluated_model
+            .as_deref()
+            .map(|model| model.script_files.iter().cloned().collect())
+            .unwrap_or_default();
+        let evaluated_env_writes = Arc::new(
+            self.evaluated_model
+                .as_deref()
+                .map(|model| model.env_writes.clone())
+                .unwrap_or_default(),
+        );
+
         Ok(BuildSession {
-            watch_inputs: Arc::new(WatchPlanInput::from_project(
+            watch_inputs: Arc::new(WatchPlanInput::from_project_with_scripts(
                 &project,
                 custom_config.source_path(),
+                &extra_script_files,
             )),
             project: Arc::new(project),
             sdk: Arc::new(sdk),
@@ -189,6 +226,7 @@ impl BuildSessionBuilder {
             custom_config: Arc::new(custom_config),
             source_store: Arc::new(source_store),
             arkts_language_version: self.arkts_language_version,
+            evaluated_env_writes,
         })
     }
 

@@ -155,6 +155,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
@@ -248,9 +249,14 @@ dependencies = [
  "arkdown-path",
  "fs-err",
  "json5 0.4.1",
+ "oxc_allocator 0.165.1",
+ "oxc_ast 0.165.1",
+ "oxc_parser 0.165.1",
+ "oxc_span 0.165.1",
  "rustc-hash 2.1.3",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.20",
  "toml",
@@ -5822,7 +5828,7 @@ dependencies = [
 [[package]]
 name = "tsrs_api"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "serde",
@@ -5850,7 +5856,7 @@ dependencies = [
 [[package]]
 name = "tsrs_api_codec"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "serde",
@@ -5863,7 +5869,7 @@ dependencies = [
 [[package]]
 name = "tsrs_api_transport"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "base64 0.23.1",
  "rustc-hash 2.1.3",
@@ -5877,7 +5883,7 @@ dependencies = [
 [[package]]
 name = "tsrs_ast"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "memchr",
@@ -5890,7 +5896,7 @@ dependencies = [
 [[package]]
 name = "tsrs_astnav"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -5900,7 +5906,7 @@ dependencies = [
 [[package]]
 name = "tsrs_binder"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rustc-hash 2.1.3",
@@ -5913,7 +5919,7 @@ dependencies = [
 [[package]]
 name = "tsrs_checker"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "hashbrown 0.17.1",
@@ -5942,7 +5948,7 @@ dependencies = [
 [[package]]
 name = "tsrs_compiler"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rayon",
  "rustc-hash 2.1.3",
@@ -5970,7 +5976,7 @@ dependencies = [
 [[package]]
 name = "tsrs_contentmapper"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -5986,7 +5992,7 @@ dependencies = [
 [[package]]
 name = "tsrs_core"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "dragonbox_ecma",
  "hashbrown 0.17.1",
@@ -6007,7 +6013,7 @@ dependencies = [
 [[package]]
 name = "tsrs_declarations"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -6024,7 +6030,7 @@ dependencies = [
 [[package]]
 name = "tsrs_diagnostics"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
 ]
@@ -6032,7 +6038,7 @@ dependencies = [
 [[package]]
 name = "tsrs_execute"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "libc",
  "rustc-hash 2.1.3",
@@ -6051,7 +6057,7 @@ dependencies = [
 [[package]]
 name = "tsrs_fswatch"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "libc",
  "rustc-hash 2.1.3",
@@ -6061,7 +6067,7 @@ dependencies = [
 [[package]]
 name = "tsrs_incremental"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rayon",
@@ -6082,7 +6088,7 @@ dependencies = [
 [[package]]
 name = "tsrs_ipc"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -6091,7 +6097,7 @@ dependencies = [
 [[package]]
 name = "tsrs_ls"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "indexmap",
@@ -6120,7 +6126,7 @@ dependencies = [
 [[package]]
 name = "tsrs_lsproto"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -6130,7 +6136,7 @@ dependencies = [
 [[package]]
 name = "tsrs_module"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "hashbrown 0.17.1",
@@ -6146,7 +6152,7 @@ dependencies = [
 [[package]]
 name = "tsrs_modulespecifiers"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "regex",
  "rustc-hash 2.1.3",
@@ -6159,7 +6165,7 @@ dependencies = [
 [[package]]
 name = "tsrs_parser"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rustc-hash 2.1.3",
@@ -6172,7 +6178,7 @@ dependencies = [
 [[package]]
 name = "tsrs_printer"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rustc-hash 2.1.3",
@@ -6185,7 +6191,7 @@ dependencies = [
 [[package]]
 name = "tsrs_project"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -6208,7 +6214,7 @@ dependencies = [
 [[package]]
 name = "tsrs_projectutil"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_core",
@@ -6217,7 +6223,7 @@ dependencies = [
 [[package]]
 name = "tsrs_pseudochecker"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -6226,7 +6232,7 @@ dependencies = [
 [[package]]
 name = "tsrs_scanner"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "memchr",
@@ -6239,7 +6245,7 @@ dependencies = [
 [[package]]
 name = "tsrs_sourcemap"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "tsrs_ast",
@@ -6250,7 +6256,7 @@ dependencies = [
 [[package]]
 name = "tsrs_spanmap"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "tsrs_core",
@@ -6259,7 +6265,7 @@ dependencies = [
 [[package]]
 name = "tsrs_transformers"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rustc-hash 2.1.3",
@@ -6275,7 +6281,7 @@ dependencies = [
 [[package]]
 name = "tsrs_tsoptions"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "rustc-hash 2.1.3",
  "serde_json",
@@ -6292,7 +6298,7 @@ dependencies = [
 [[package]]
 name = "tsrs_vfs"
 version = "7.1.0"
-source = "git+https://github.com/ohos-rs/tsrs.git?rev=5f00a38392dcb012bb62727131dea34554da62d2#5f00a38392dcb012bb62727131dea34554da62d2"
+source = "git+https://github.com/ohos-rs/tsrs.git?rev=76821f29391334b13edeba56135ee60c7b562821#76821f29391334b13edeba56135ee60c7b562821"
 dependencies = [
  "bitflags 2.13.1",
  "rayon",

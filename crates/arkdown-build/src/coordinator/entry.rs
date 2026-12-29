@@ -430,6 +430,23 @@ impl BuildCoordinator {
     }
     /// `isFormWidgetModule`: an HSP whose `module.json5` declares
     /// `formExtensionModule` (hvigor `module-model-impl.ts`).
+    pub(crate) fn module_has_form_extension_module(
+        session: &BuildSession,
+        module: &ModuleConfig,
+    ) -> bool {
+        if let Some(snapshot) = session.project.modules.get(&module.name) {
+            if let Some(module_json) = snapshot.module_json.as_ref() {
+                return module_json.module.form_extension_module.is_some();
+            }
+            if let Some(module_json_value) = snapshot.module_json_value.as_deref() {
+                return module_json_value
+                    .pointer("/module/formExtensionModule")
+                    .is_some_and(|value| !value.is_null());
+            }
+        }
+        Self::module_json5_has_form_extension_module(&module.src_path)
+    }
+
     pub(crate) fn module_json5_has_form_extension_module(module_root: &Path) -> bool {
         let module_json_path = module_root.join("src/main/module.json5");
         std::fs::read_to_string(&module_json_path)
@@ -445,6 +462,8 @@ impl BuildCoordinator {
             config,
             args,
             package_plugins: vec![],
+            watch_baseline_request: None,
+            watch_baseline_plugins: None,
             owns_task_cycle: true,
         }
     }
@@ -452,6 +471,19 @@ impl BuildCoordinator {
     /// Attach package-supplied Rolldown plugins collected by the Node.js API.
     pub fn with_package_plugins(mut self, package_plugins: Vec<PackagePlugin>) -> Self {
         self.package_plugins = package_plugins;
+        self
+    }
+
+    /// Preserve the caller's pre-evaluation request and explicit plugins for
+    /// watch rebuild cycles so dynamic Hvigor properties and compile plugins
+    /// are re-evaluated cleanly from baseline on every rebuild.
+    pub(crate) fn with_watch_baseline(
+        mut self,
+        request: BuildRequest,
+        package_plugins: Vec<PackagePlugin>,
+    ) -> Self {
+        self.watch_baseline_request = Some(request);
+        self.watch_baseline_plugins = Some(package_plugins);
         self
     }
 
@@ -514,6 +546,8 @@ impl BuildCoordinator {
                 config: self.config.clone(),
                 args,
                 package_plugins: self.package_plugins.clone(),
+                watch_baseline_request: self.watch_baseline_request.clone(),
+                watch_baseline_plugins: self.watch_baseline_plugins.clone(),
                 owns_task_cycle: false,
             }
             .execute_impl(None, None)
@@ -548,6 +582,8 @@ impl BuildCoordinator {
                 config: self.config.clone(),
                 args,
                 package_plugins: self.package_plugins.clone(),
+                watch_baseline_request: self.watch_baseline_request.clone(),
+                watch_baseline_plugins: self.watch_baseline_plugins.clone(),
                 owns_task_cycle: false,
             }
             .execute_impl(Some(&mut *bundle_runtime), Some(&mut *semantic_runtime))

@@ -16,7 +16,7 @@ to the corresponding third-party material.
 | [OXC (OpenHarmony fork)](https://github.com/ohos-rs/oxc) | `37a22a93cd6ebe8474829765093cb908f0b9d299` | MIT | [LICENSE](licenses/oxc/LICENSE), [THIRD-PARTY-LICENSE](licenses/oxc/THIRD-PARTY-LICENSE) |
 | [OXC (via Rolldown)](https://github.com/ohos-rs/oxc) | `1526b2c932d211c25d85dd172018889d0aeda776` | MIT | [LICENSE](licenses/oxc/LICENSE), [THIRD-PARTY-LICENSE](licenses/oxc/THIRD-PARTY-LICENSE) |
 | [Rolldown (OpenHarmony fork)](https://github.com/ohos-rs/rolldown) | `7ac5697bc917774005bdba4d6e90cd4a57bc105a` | MIT | [LICENSE](licenses/rolldown/LICENSE), [THIRD-PARTY-LICENSE](licenses/rolldown/THIRD-PARTY-LICENSE) |
-| [tsrs](https://github.com/ohos-rs/tsrs) | `5f00a38392dcb012bb62727131dea34554da62d2` | Apache-2.0 | [LICENSE](licenses/tsrs/LICENSE), [NOTICE](licenses/tsrs/NOTICE) |
+| [tsrs](https://github.com/ohos-rs/tsrs) | `76821f29391334b13edeba56135ee60c7b562821` | Apache-2.0 | [LICENSE](licenses/tsrs/LICENSE), [NOTICE](licenses/tsrs/NOTICE) |
 | [hapsigner-rs](https://github.com/harmony-contrib/hapsigner-rs) | `0b4a16ad812d679c28e9d5602f0b0a239f28c719` | MIT | [LICENSE](licenses/hapsigner/LICENSE), [THIRD_PARTY_NOTICES.md](licenses/hapsigner/THIRD_PARTY_NOTICES.md) |
 
 OXC's and Rolldown's upstream third-party notices include their own borrowed

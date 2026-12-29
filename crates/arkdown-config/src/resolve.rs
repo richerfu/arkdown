@@ -1,17 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use arkdown_core::{
-    AppOptionOverride, ArkdownConfig, BuildMode, ModuleConfig, OhosModuleType, OutputTarget,
-    ProductConfig, SigningConfig,
-};
+use arkdown_core::{ArkdownConfig, BuildMode, OutputTarget, SigningConfig};
 
-use crate::build_profile::{
-    parse_api_version, BuildProfileValue, ProjectBuildModeCatalog, ProjectBuildOptionResolver,
-    RawAppJson5, RawBuildProfile, RawSigningMaterial,
-};
+use crate::build_profile::{parse_api_version, RawSigningMaterial};
 use crate::error::ConfigError;
-use crate::module_json::RawModuleJson;
-use crate::sdk::{discover_sdk_with_selection, SdkSelection};
+use crate::project_model::{
+    EvaluatedProjectModel, EvaluatedProjectOptions, HvigorEvaluationDelta, RawProjectSnapshot,
+};
+use crate::script_classifier::HvigorEvaluationMode;
 use serde::Deserialize;
 
 /// Owns one complete configuration load from the project model on disk.
@@ -29,16 +25,20 @@ pub struct ArkdownConfigLoader<'a> {
 /// through `FileUtil.convertToAbsolutePath(path, projectDir)`. Keeping that
 /// conversion in the config owner makes signing independent of the caller's
 /// current working directory.
-struct SigningConfigDecoder<'a> {
+pub(crate) struct SigningConfigDecoder<'a> {
     project_root: &'a Path,
 }
 
 impl<'a> SigningConfigDecoder<'a> {
-    fn new(project_root: &'a Path) -> Self {
+    pub(crate) fn new(project_root: &'a Path) -> Self {
         Self { project_root }
     }
 
-    fn decode(&self, name: Option<&str>, material: &RawSigningMaterial) -> SigningConfig {
+    pub(crate) fn decode(
+        &self,
+        name: Option<&str>,
+        material: &RawSigningMaterial,
+    ) -> SigningConfig {
         SigningConfig {
             name: name.map(str::to_string),
             cert_path: self.path(&material.cert_path),
@@ -81,7 +81,8 @@ impl<'a> ArkdownConfigLoader<'a> {
         }
     }
 
-    /// Parse and resolve the complete project configuration.
+    /// Parse and resolve the complete project configuration using the static
+    /// fast-path pipeline.
     pub fn load(self) -> Result<ArkdownConfig, ConfigError> {
         let Self {
             root,
@@ -90,192 +91,20 @@ impl<'a> ArkdownConfigLoader<'a> {
             product_name,
             module_name,
         } = self;
-        if !root.is_dir() {
-            return Err(ConfigError::FileNotFound(root.join("build-profile.json5")));
-        }
-        let root = arkdown_path::AbsPath::canonicalize(root)?.into_path_buf();
-        let root = root.as_path();
-
-        // -----------------------------------------------------------------------
-        // 1. Parse build-profile.json5 (single read) and AppScope/app.json5
-        // -----------------------------------------------------------------------
-        let (profile_value, profile_path) = BuildProfileValue::load(root)?;
-        let profile = RawBuildProfile::from_value(&profile_value.value, &profile_path)?;
-        ProjectBuildModeCatalog::new(&profile.app.build_mode_set, &profile_path).validate(&mode)?;
-        let app_json5 = RawAppJson5::load(root)?;
-
-        // -----------------------------------------------------------------------
-        // 2. Destructure app-level fields before consuming products
-        // -----------------------------------------------------------------------
-        // We destructure here so we can access both products and app.signing_configs
-        // without partial-move issues.
-        let app_signing_configs = profile.app.signing_configs;
-        let raw_modules_list = profile.modules;
-
-        // -----------------------------------------------------------------------
-        // 3. Select product
-        // -----------------------------------------------------------------------
-        let raw_product = match product_name {
-            Some(name) => profile
-                .app
-                .products
-                .into_iter()
-                .find(|p| p.name == name)
-                .ok_or_else(|| ConfigError::ProductNotFound(name.to_string()))?,
-            None => profile
-                .app
-                .products
-                .into_iter()
-                .next()
-                .ok_or_else(|| ConfigError::ProductNotFound("<first>".to_string()))?,
-        };
-
-        // -----------------------------------------------------------------------
-        // 4. Bundle name: product takes priority over AppScope/app.json5.
-        //
-        // Upstream: AbstractMergeProfile constructor resolves
-        // hvigorfile appOpt.bundleName → product.bundleName → app.json5.
-        // -----------------------------------------------------------------------
-        let bundle_name = if !raw_product.bundle_name.is_empty() {
-            raw_product.bundle_name.clone()
-        } else {
-            app_json5.app.bundle_name
-        };
-
-        // -----------------------------------------------------------------------
-        // 5. Build ProductConfig
-        // -----------------------------------------------------------------------
-
-        // Current SignUtil.getSigningConfig resolves the selected product's
-        // reference only from app.signingConfigs (then applies hvigorfile
-        // overrides). Product-embedded signingConfigs are not a current input.
-        let signing_config_decoder = SigningConfigDecoder::new(root);
-        let signing_config = raw_product.signing_config.as_deref().and_then(|name| {
-            app_signing_configs
-                .iter()
-                .find(|sc| sc.name == name)
-                .and_then(|sc| sc.material.as_ref())
-                .map(|material| signing_config_decoder.decode(Some(name), material))
-        });
-
-        let build_option = ProjectBuildOptionResolver::new(
-            &profile_value,
-            root,
-            &profile_path,
-            &raw_product.name,
-            mode.as_str(),
-        )
-        .resolve()?;
-        if build_option.installer_mode && !arkdown_core::is_harmony_os(&raw_product.runtime_os) {
-            return Err(ConfigError::ValidationError {
-                file: profile_path,
-                message: "installerMode requires runtimeOS HarmonyOS".into(),
-            });
-        }
-        let arkts_version = raw_product
-            .arkts_version
-            .as_deref()
-            .unwrap_or("1.1")
-            .parse()
-            .map_err(|error| ConfigError::ValidationError {
-                file: root.join("build-profile.json5"),
-                message: format!("invalid product arkTSVersion: {error}"),
-            })?;
-
-        let product = ProductConfig {
-            name: raw_product.name,
-            artifact_name: raw_product
-                .output
-                .and_then(|output| output.artifact_name)
-                .filter(|name| !name.is_empty()),
-            arkts_version,
-            bundle_name,
-            compatible_sdk_version: raw_product.compatible_sdk_version.clone(),
-            compatible_sdk_version_stage: raw_product.compatible_sdk_version_stage.clone(),
-            target_sdk_version: raw_product.target_sdk_version.clone(),
-            runtime_os: raw_product.runtime_os,
-            signing_config,
-            build_option,
-            version_code: raw_product.version_code,
-            version_name: raw_product.version_name,
-            build_version: raw_product.build_version,
-            app_options: AppOptionOverride {
-                vendor: raw_product.vendor,
-                bundle_type: raw_product.bundle_type,
-                icon: raw_product.icon,
-                label: raw_product.label,
+        let raw = RawProjectSnapshot::load_eager(root, product_name)?;
+        let delta = HvigorEvaluationDelta::fast_path(&raw);
+        let evaluated = EvaluatedProjectModel::resolve(
+            &raw,
+            delta,
+            EvaluatedProjectOptions {
+                mode,
+                target,
+                product_name,
+                module_name,
+                evaluation_mode: HvigorEvaluationMode::FastPath,
             },
-        };
-
-        // -----------------------------------------------------------------------
-        // 6. Filter & build ModuleConfig list
-        // -----------------------------------------------------------------------
-        let raw_modules: Vec<_> = match module_name {
-            Some(name) => raw_modules_list
-                .into_iter()
-                .filter(|m| m.name == name)
-                .collect(),
-            None => raw_modules_list,
-        };
-
-        let mut modules: Vec<ModuleConfig> = Vec::with_capacity(raw_modules.len());
-        for raw_mod in raw_modules {
-            // Hvigor resolves descriptor `srcPath` values before exposing the
-            // module directory to downstream tasks. Preserve the canonical
-            // project identity while removing lexical `.`/`..` components so
-            // plugin and SDK-facing projectConfig paths are stable.
-            let module_root = arkdown_path::lexical_normalize(&root.join(&raw_mod.src_path));
-
-            // module.json5 is optional — if absent we fall back to Entry.
-            let module_type = match RawModuleJson::load(&module_root) {
-                Ok(mj) => OhosModuleType::from_type_str(&mj.module.module_type),
-                Err(ConfigError::FileNotFound(_)) => arkdown_core::OhosModuleType::Entry,
-                Err(e) => return Err(e),
-            };
-
-            modules.push(ModuleConfig {
-                name: raw_mod.name,
-                src_path: module_root,
-                module_type,
-            });
-        }
-
-        // -----------------------------------------------------------------------
-        // 7. Discover SDK
-        // -----------------------------------------------------------------------
-        // Explicit targetSdkVersion overrides the SDK component apiVersion. When
-        // targetSdkVersion is absent, hvigor compiles for the selected SDK API.
-        let explicit_target_api_version = raw_product
-            .target_sdk_version
-            .as_deref()
-            .and_then(parse_api_version);
-        let hvigor_sdk_cache = HvigorSdkCache::load(root);
-        let target_api_version = explicit_target_api_version.or_else(|| {
-            hvigor_sdk_cache
-                .as_ref()
-                .and_then(|cache| cache.compile_api_version)
-        });
-        let sdk_config = discover_sdk_with_selection(SdkSelection {
-            target_api_version,
-            compile_sdk_version: hvigor_sdk_cache
-                .as_ref()
-                .and_then(|cache| cache.toolchains_version.clone()),
-            preferred_sdk_root: hvigor_sdk_cache
-                .as_ref()
-                .and_then(|cache| cache.preferred_sdk_root.clone()),
-        })?;
-
-        // -----------------------------------------------------------------------
-        // 6. Assemble and return
-        // -----------------------------------------------------------------------
-        Ok(ArkdownConfig {
-            project_root: root.to_path_buf(),
-            build_mode: mode,
-            output_target: target,
-            product,
-            modules,
-            sdk_config,
-        })
+        )?;
+        Ok(evaluated.config)
     }
 }
 
@@ -291,10 +120,10 @@ pub fn load_config(
 }
 
 #[derive(Debug)]
-struct HvigorSdkCache {
-    compile_api_version: Option<u32>,
-    toolchains_version: Option<String>,
-    preferred_sdk_root: Option<PathBuf>,
+pub struct HvigorSdkCache {
+    pub compile_api_version: Option<u32>,
+    pub toolchains_version: Option<String>,
+    pub preferred_sdk_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -348,7 +177,7 @@ impl RawHvigorProjectConfig {
 }
 
 impl HvigorSdkCache {
-    fn load(project_root: &Path) -> Option<Self> {
+    pub fn load(project_root: &Path) -> Option<Self> {
         let cache_dir = project_root.join(".hvigor").join("cache");
         let contents = fs_err::read_to_string(cache_dir.join("meta.json")).ok()?;
         let raw = serde_json::from_str::<RawHvigorCacheMeta>(&contents).ok()?;

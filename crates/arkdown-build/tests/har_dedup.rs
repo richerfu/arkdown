@@ -190,6 +190,8 @@ fn fixture(root: &Path) -> (ArkdownConfig, ProjectSnapshot) {
         module_order: vec!["entry".to_string(), "shared".to_string()],
         modules: Default::default(),
         root_package: None,
+        app_json_value: None,
+        multi_projects: None,
         dependency_graphs: Default::default(),
     };
     (config, project)
