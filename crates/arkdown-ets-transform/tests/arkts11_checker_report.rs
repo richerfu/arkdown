@@ -516,21 +516,50 @@ struct ValidGridHost {
         valid_report.diagnostics()
     );
 
-    let invalid_repeat_child = r#"
+    // Upstream `validate_ui_syntax.js::isNonspecificChildBlock` only checks
+    // `ForEach`/`LazyForEach` via `isForEachComponent` and skips `Repeat`
+    // callbacks, so a non-ListItem/GridItem child inside `Repeat.each` does
+    // not emit `10905219`.
+    let repeat_with_stack = r#"
 @ComponentV2
-struct InvalidRepeatChild {
+struct RepeatWithStackInList {
+  @Local items: string[] = [];
+
+  build() {
+    List() {
+      Repeat<string>(this.items)
+        .each((item: RepeatItem<string>) => {
+          Stack() {
+            Text(item.item)
+          }
+        })
+        .virtualScroll({ totalCount: this.items.length })
+    }
+  }
+}
+"#;
+    let repeat_report = checker.check("RepeatWithStackInList.ets", repeat_with_stack);
+    assert!(
+        repeat_report.diagnostics().is_empty(),
+        "Repeat callback children must not emit 10905219 (matching validate_ui_syntax.js): {:#?}",
+        repeat_report.diagnostics()
+    );
+
+    let invalid_foreach_child = r#"
+@ComponentV2
+struct InvalidForEachChild {
   @Local items: string[] = [];
 
   build() {
     Grid() {
-      Repeat<string>(this.items).each((item: RepeatItem<string>) => {
-        Text(item.item)
+      ForEach(this.items, (item: string) => {
+        Text(item)
       })
     }
   }
 }
 "#;
-    let invalid_report = checker.check("InvalidRepeatChild.ets", invalid_repeat_child);
+    let invalid_report = checker.check("InvalidForEachChild.ets", invalid_foreach_child);
     assert!(invalid_report
         .diagnostics()
         .iter()
@@ -541,7 +570,7 @@ struct InvalidRepeatChild {
 }
 
 #[test]
-fn arkts11_specific_parent_propagates_through_repeat_callbacks() {
+fn arkts11_specific_parent_does_not_propagate_through_control_flow_or_iteration() {
     let loader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -549,10 +578,15 @@ fn arkts11_specific_parent_propagates_through_repeat_callbacks() {
     let metadata = ComponentMetadata::from_ets_loader_path(&loader).expect("fixture metadata");
     let checker = ArktsSourceChecker::new(Arc::new(metadata));
 
-    let invalid_parent = r#"
+    // Upstream `process_component_build.js` passes `COMPONENT_IF` ("If", not in
+    // `INNER_COMPONENT_NAMES`) in `processIfBlock` and `void 0` in
+    // `processForEachBlock` and `processRepeatPropWithChild`, so `10905201`
+    // does not fire across `if`/`else`, `ForEach`, or `Repeat` boundaries.
+    let source = r#"
 @ComponentV2
-struct InvalidRepeatParent {
+struct ParentBoundaryCases {
   @Local items: string[] = [];
+  @Local flag: boolean = true;
 
   build() {
     Row() {
@@ -561,19 +595,33 @@ struct InvalidRepeatParent {
           Text(item.item)
         }
       })
+      ForEach(this.items, (item: string) => {
+        ListItem() {
+          Text(item)
+        }
+      })
+      if (this.flag) {
+        FlowItem() {
+          Text('a')
+        }
+      }
     }
   }
 }
 "#;
-    let report = checker.check("InvalidRepeatParent.ets", invalid_parent);
-    assert!(report.diagnostics().iter().any(|diagnostic| matches!(
-        diagnostic,
-        EtsTransformError::CodedDiagnostic { code, .. } if code == "10905201"
-    )));
+    let report = checker.check("ParentBoundaryCases.ets", source);
+    assert!(
+        !report.diagnostics().iter().any(|diagnostic| matches!(
+            diagnostic,
+            EtsTransformError::CodedDiagnostic { code, .. } if code == "10905201"
+        )),
+        "control-flow and iteration boundaries must not propagate parentComponentName for 10905201: {:#?}",
+        report.diagnostics()
+    );
 }
 
 #[test]
-fn arkts11_single_child_ignores_empty_statements_and_counts_builder_calls() {
+fn arkts11_single_child_ignores_empty_statements_and_builder_method_calls() {
     let loader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -603,23 +651,66 @@ struct SingleWithEmptyStatements {
         valid_report.diagnostics()
     );
 
-    let invalid_single = r#"
+    // Upstream `validate_ui_syntax.js::getBlockChildrenCount` only counts
+    // `CallExpression`s matched by `isComponent(e, INNER_COMPONENT_NAMES U customComponents)`.
+    // Member `@Builder` calls like `this.part()` are not Identifier calls in
+    // that set, so conditional builder calls inside `TabContent` / `Button`
+    // do not emit `10905220`.
+    let builder_branches = r#"
 @Component
-struct SingleWithTwoBuilders {
+struct SingleWithBuilderBranches {
+  @State flag: boolean = true;
+
   @Builder
-  part() {
-    Text('part')
+  partA() {
+    Text('a')
+  }
+
+  @Builder
+  partB() {
+    Text('b')
   }
 
   build() {
     Button() {
-      this.part()
-      this.part()
+      if (this.flag) {
+        this.partA()
+      }
+      if (!this.flag) {
+        this.partB()
+      }
     }
   }
 }
 "#;
-    let invalid_report = checker.check("SingleWithTwoBuilders.ets", invalid_single);
+    let builder_report = checker.check("SingleWithBuilderBranches.ets", builder_branches);
+    assert!(
+        builder_report.diagnostics().is_empty(),
+        "builder method calls must not trigger 10905220 (matching validate_ui_syntax.js::isComponent): {:#?}",
+        builder_report.diagnostics()
+    );
+
+    // Two custom component calls (which ARE in `customComponents`) must still
+    // emit `10905220`.
+    let invalid_single = r#"
+@Component
+struct ChildItem {
+  build() {
+    Text('part')
+  }
+}
+
+@Component
+struct SingleWithTwoCustomComponents {
+  build() {
+    Button() {
+      ChildItem()
+      ChildItem()
+    }
+  }
+}
+"#;
+    let invalid_report = checker.check("SingleWithTwoCustomComponents.ets", invalid_single);
     assert!(invalid_report
         .diagnostics()
         .iter()
