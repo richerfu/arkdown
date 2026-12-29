@@ -2442,12 +2442,15 @@ async fn workspace_node_modules_typescript_plugins_env_writes_and_pre_compile_ta
         .expect("workspace node_modules and pre-compile tasks should succeed");
 
     let expected_cmake = arkdown_path::canonicalize_or_owned(&env_pkg.join("tools/custom.cmake"));
+    let actual_cmake = evaluated
+        .env_writes
+        .get("ACME_CMAKE_HELPER")
+        .and_then(Option::as_deref)
+        .map(Path::new)
+        .map(arkdown_path::canonicalize_or_owned);
     assert_eq!(
-        evaluated
-            .env_writes
-            .get("ACME_CMAKE_HELPER")
-            .and_then(Option::as_deref),
-        Some(expected_cmake.to_string_lossy().as_ref()),
+        actual_cmake.as_ref(),
+        Some(&expected_cmake),
         "env_writes must capture process.env mutations with real external package __dirname"
     );
 
