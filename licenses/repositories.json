@@ -59,18 +59,18 @@
   {
     "name": "tsrs",
     "repository": "https://github.com/ohos-rs/tsrs.git",
-    "revision": "5f00a38392dcb012bb62727131dea34554da62d2",
+    "revision": "e6b517191818de8e4da7904d3515619e47c5808b",
     "license": "Apache-2.0",
     "kind": "linked dependency",
     "files": [
       {
         "path": "tsrs/LICENSE",
-        "source": "https://github.com/ohos-rs/tsrs/blob/5f00a38392dcb012bb62727131dea34554da62d2/LICENSE",
+        "source": "https://github.com/ohos-rs/tsrs/blob/e6b517191818de8e4da7904d3515619e47c5808b/LICENSE",
         "sha256": "a7d00bfd54525bc694b6e32f64c7ebcf5e6b7ae3657be5cc12767bce74654a47"
       },
       {
         "path": "tsrs/NOTICE",
-        "source": "https://github.com/ohos-rs/tsrs/blob/5f00a38392dcb012bb62727131dea34554da62d2/NOTICE",
+        "source": "https://github.com/ohos-rs/tsrs/blob/e6b517191818de8e4da7904d3515619e47c5808b/NOTICE",
         "sha256": "e2e5544c44dabf755a0df8caf732f4af4d02e0016f75743e8c43824184148614"
       }
     ]
